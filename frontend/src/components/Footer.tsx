@@ -88,7 +88,15 @@ export default function Footer() {
 
         <div className="border-t border-gray-700 mt-8 pt-8 text-center text-sm text-gray-400">
           <p>
-            © 2024 {t('台州市路桥国益弹簧制造有限公司', 'Taizhou Guoyi Spring Manufacturing Co., Ltd.')} | {t('版权所有 浙ICP备2026019686号', 'All Rights Reserved 浙ICP备2026019686号')}
+            © 2024 {t('台州市路桥国益弹簧制造有限公司', 'Taizhou Guoyi Spring Manufacturing Co., Ltd.')} | {t('版权所有', 'All Rights Reserved')} {' '}
+            <a
+              href="https://beian.miit.gov.cn/"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-accent transition-colors"
+            >
+              浙ICP备2026019686号-1
+            </a>
           </p>
         </div>
       </div>
