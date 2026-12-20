@@ -1,0 +1,10 @@
+name = "guoyi-ai-content-publisher"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+[triggers]
+crons = ["*/5 * * * *"]
+[[d1_databases]]
+binding = "DB"
+database_name = "guoyi-messages"
+database_id = "a5482efb-0aea-4f9a-bfe5-152e2b408716"
+migrations_dir = "../../migrations"

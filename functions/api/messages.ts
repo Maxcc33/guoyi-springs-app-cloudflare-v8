@@ -138,7 +138,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           </p>
         </div>
       `,
-      reply_to: body.email ? [body.email] : undefined,
+      replyTo: body.email ? [body.email] : undefined,
     });
 
     if (sendResult.error) {

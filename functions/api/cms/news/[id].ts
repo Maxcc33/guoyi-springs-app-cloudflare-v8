@@ -26,6 +26,12 @@ export const onRequestPut: PagesFunction<AdminEnv> = async (context) => {
 
   const id = params.id as string;
   try {
+    const existing = await env.DB.prepare('SELECT ai_content_id FROM news WHERE id = ?')
+      .bind(id).first<{ ai_content_id: number | null }>();
+    if (!existing) return jsonResponse({ error: '文章不存在' }, 404, request);
+    if (existing.ai_content_id !== null) {
+      return jsonResponse({ error: 'AI 运营文章请到 AI 内容运营中心编辑、重新审核和发布', ai_content_id: existing.ai_content_id }, 409, request);
+    }
     const body = await request.json() as {
       title_zh?: string; title_en?: string;
       category_zh?: string; category_en?: string;
@@ -34,6 +40,19 @@ export const onRequestPut: PagesFunction<AdminEnv> = async (context) => {
       image?: string; published?: number; sort_order?: number;
     };
 
+    const categories: Record<string, string> = {
+      '技术文章': 'Technical Article', '公司动态': 'Company News', '客户案例': 'Customer Case',
+    };
+    if (body.category_zh !== undefined && !categories[body.category_zh]) {
+      return jsonResponse({ error: '请选择技术文章、公司动态或客户案例' }, 400, request);
+    }
+    if (body.title_zh !== undefined && (typeof body.title_zh !== 'string' || !body.title_zh.trim())) {
+      return jsonResponse({ error: '标题不能为空' }, 400, request);
+    }
+    if (body.published !== undefined && body.published !== 0 && body.published !== 1) {
+      return jsonResponse({ error: '发布状态不正确' }, 400, request);
+    }
+    if (body.category_zh) body.category_en = categories[body.category_zh];
     await env.DB.prepare(
       `UPDATE news SET
         title_zh = COALESCE(?, title_zh),
@@ -48,7 +67,7 @@ export const onRequestPut: PagesFunction<AdminEnv> = async (context) => {
         published = COALESCE(?, published),
         sort_order = COALESCE(?, sort_order),
         updated_at = datetime('now')
-       WHERE id = ?`
+       WHERE id = ? AND ai_content_id IS NULL`
     ).bind(
       body.title_zh ?? null, body.title_en ?? null,
       body.category_zh ?? null, body.category_en ?? null,
@@ -71,6 +90,17 @@ export const onRequestDelete: PagesFunction<AdminEnv> = async (context) => {
   const admin = await requireAdmin(request, env);
   if (!admin) return jsonResponse({ error: '未授权' }, 401, request);
 
-  await env.DB.prepare('DELETE FROM news WHERE id = ?').bind(params.id).run();
-  return jsonResponse({ success: true }, 200, request);
+  try {
+    const existing = await env.DB.prepare('SELECT ai_content_id FROM news WHERE id = ?')
+      .bind(params.id).first<{ ai_content_id: number | null }>();
+    if (!existing) return jsonResponse({ error: '文章不存在' }, 404, request);
+    if (existing.ai_content_id !== null) {
+      return jsonResponse({ error: 'AI 运营文章请在运营中心撤回或归档，保留原文与发布记录' }, 409, request);
+    }
+    await env.DB.prepare('DELETE FROM news WHERE id = ? AND ai_content_id IS NULL').bind(params.id).run();
+    return jsonResponse({ success: true }, 200, request);
+  } catch (error) {
+    console.error('Delete news failed', error);
+    return jsonResponse({ error: '删除失败' }, 500, request);
+  }
 };
