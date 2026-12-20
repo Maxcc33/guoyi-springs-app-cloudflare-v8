@@ -1,0 +1,32 @@
+name: AI content checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feature/ai-content-operations]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 8.10.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: pnpm check
+        env:
+          CI: 'true'
+          WRANGLER_SEND_METRICS: 'false'
