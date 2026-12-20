@@ -3,12 +3,13 @@ import { Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { isLoggedIn, clearToken } from '@/lib/adminApi';
 import { Button } from '@/components/ui/button';
 import {
-  LayoutDashboard, Newspaper, Package, Image, LogOut, ExternalLink, Settings
+  LayoutDashboard, Newspaper, Package, Image, LogOut, ExternalLink, Settings, Sparkles
 } from 'lucide-react';
 
 const navItems = [
   { path: '/admin', label: '仪表盘', icon: LayoutDashboard, exact: true },
   { path: '/admin/news', label: '新闻管理', icon: Newspaper },
+  { path: '/admin/ai-content', label: 'AI内容运营', icon: Sparkles },
   { path: '/admin/products', label: '产品管理', icon: Package },
   { path: '/admin/banners', label: '轮播图管理', icon: Image },
   { path: '/admin/settings', label: '账号设置', icon: Settings },

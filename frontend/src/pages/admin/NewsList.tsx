@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { newsApi, NewsItem } from '@/lib/adminApi';
 import { Button } from '@/components/ui/button';
@@ -13,8 +13,9 @@ export default function NewsList() {
   const [total, setTotal] = useState(0);
   const limit = 15;
 
-  const fetchList = async () => {
+  const fetchList = useCallback(async () => {
     setLoading(true);
+    setError('');
     try {
       const data = await newsApi.list(page, limit);
       setList(data.list);
@@ -24,9 +25,9 @@ export default function NewsList() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [page]);
 
-  useEffect(() => { fetchList(); }, [page]);
+  useEffect(() => { void fetchList(); }, [fetchList]);
 
   const handleDelete = async (id: number, title: string) => {
     if (!confirm(`确定要删除「${title}」吗？此操作不可撤销。`)) return;
@@ -39,6 +40,10 @@ export default function NewsList() {
   };
 
   const handleTogglePublish = async (item: NewsItem) => {
+    if (item.ai_content_id) {
+      setError('AI管理稿必须在AI运营中心经过审核和发布流程，不能直接切换发布状态。');
+      return;
+    }
     try {
       await newsApi.update(item.id, { published: item.published ? 0 : 1 });
       fetchList();
@@ -99,6 +104,7 @@ export default function NewsList() {
                       {item.category_zh && (
                         <span className="text-xs px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full">{item.category_zh}</span>
                       )}
+                      {item.ai_content_id && <Link className="text-xs text-primary underline" to={`/admin/ai-content/${item.ai_content_id}`}>AI运营管理 #{item.ai_content_id}</Link>}
                     </div>
                     <p className="font-medium text-industrial-dark truncate">{item.title_zh}</p>
                     {item.summary_zh && (
@@ -111,12 +117,13 @@ export default function NewsList() {
                       variant="ghost"
                       size="sm"
                       onClick={() => handleTogglePublish(item)}
-                      title={item.published ? '设为草稿' : '发布'}
+                      disabled={!!item.ai_content_id}
+                      title={item.ai_content_id ? 'AI管理稿须在运营中心审核发布' : item.published ? '设为草稿' : '发布'}
                       className="text-gray-500 hover:text-primary"
                     >
                       {item.published ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </Button>
-                    <Link to={`/admin/news/${item.id}`}>
+                    <Link to={item.ai_content_id ? `/admin/ai-content/${item.ai_content_id}` : `/admin/news/${item.id}`}>
                       <Button variant="ghost" size="sm" className="text-gray-500 hover:text-primary">
                         <Edit className="w-4 h-4" />
                       </Button>
@@ -125,6 +132,8 @@ export default function NewsList() {
                       variant="ghost"
                       size="sm"
                       onClick={() => handleDelete(item.id, item.title_zh)}
+                      disabled={!!item.ai_content_id}
+                      title={item.ai_content_id ? '请在AI运营中心管理此稿件' : '删除文章'}
                       className="text-gray-500 hover:text-red-500"
                     >
                       <Trash2 className="w-4 h-4" />

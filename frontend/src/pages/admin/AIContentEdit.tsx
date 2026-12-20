@@ -1,0 +1,216 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { ArrowLeft, AlertCircle, Save, RefreshCw, Download } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import ImageUpload from '@/components/admin/ImageUpload';
+import { aiContentApi, AIAction, AIDetail, AIContent, AIConfig, AI_STATUSES, AI_CATEGORIES, AIStatus, plainBody, stringList, beijingTime, beijingInputToUTC, nextWeekSuggestions, errorMessage } from '@/lib/aiContentApi';
+
+type EditForm = {
+  title_zh: string; title_en: string; category_zh: string; category_en: string;
+  summary_zh: string; summary_en: string; content_zh: string; content_en: string;
+  seo_title: string; seo_description: string; keywords: string; image: string; image_prompt: string;
+};
+const formFrom = (content: AIContent): EditForm => ({
+  title_zh: content.title_zh || '', title_en: content.title_en || '',
+  category_zh: content.category_zh || AI_CATEGORIES[0].zh, category_en: content.category_en || AI_CATEGORIES[0].en,
+  summary_zh: content.summary_zh || '', summary_en: content.summary_en || '',
+  content_zh: plainBody(content.content_zh), content_en: plainBody(content.content_en),
+  seo_title: content.seo_title || '', seo_description: content.seo_description || '',
+  keywords: stringList(content.keywords).join(', '), image: content.image || '', image_prompt: content.image_prompt || '',
+});
+const showJSON = (value: unknown) => {
+  if (typeof value === 'string') { try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; } }
+  return JSON.stringify(value, null, 2) || '—';
+};
+const actionNames: Record<AIAction, string> = { process: 'AI整理文章', image: '生成图片', attach_image: '设置封面', submit_review: '提交审核', approve: '审核通过', reject: '退回修改', schedule: '确认排期', cancel_schedule: '取消排期', retry: '手动重试', publish_now: '立即发布', archive: '归档', withdraw: '撤回修改' };
+
+export default function AIContentEdit() {
+  const { id } = useParams<{ id: string }>();
+  const contentID = Number(id);
+  const [detail, setDetail] = useState<AIDetail | null>(null);
+  const [form, setForm] = useState<EditForm | null>(null);
+  const [savedForm, setSavedForm] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState('');
+  const lock = useRef(false);
+  const requestID = useRef(0);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [note, setNote] = useState('');
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [scheduledAt, setScheduledAt] = useState('');
+  const [configMessage, setConfigMessage] = useState('');
+  const [scheduleConfig, setScheduleConfig] = useState<AIConfig['schedule'] | null>(null);
+  const dirty = form !== null && JSON.stringify(form) !== savedForm;
+  const disabled = !!busy || loading;
+  const content = detail?.content;
+
+  const load = useCallback(async () => {
+    if (!Number.isInteger(contentID) || contentID < 1) { setError('素材ID无效'); setLoading(false); return; }
+    const request = ++requestID.current;
+    setLoading(true);
+    try {
+      const data = await aiContentApi.get(contentID);
+      if (request !== requestID.current) return;
+      const nextForm = formFrom(data.content);
+      setDetail({ ...data, tasks: data.tasks || [], reviews: data.reviews || [], schedules: data.schedules || [], logs: data.logs || [], images: data.images || [] });
+      setForm(nextForm); setSavedForm(JSON.stringify(nextForm)); setAcknowledged(false);
+    } catch (err) { if (request === requestID.current) { setError(errorMessage(err)); throw err; } }
+    finally { if (request === requestID.current) setLoading(false); }
+  }, [contentID]);
+  const cancelRequests = useCallback(() => { requestID.current++; }, []);
+  useEffect(() => {
+    setDetail(null); setForm(null); setError(''); setMessage(''); setNote(''); setScheduledAt('');
+    void load().catch(() => undefined);
+    return cancelRequests;
+  }, [load, cancelRequests]);
+  useEffect(() => {
+    let active = true;
+    aiContentApi.config().then(config => {
+      if (!active) return;
+      setScheduleConfig(config.schedule);
+      const unavailable = [!config.text_configured ? '文本AI未配置' : '', !config.image_configured ? '图片AI未配置' : ''].filter(Boolean);
+      setConfigMessage(unavailable.length ? `${unavailable.join('；')}。管理员须在Cloudflare Pages配置server-only密钥及模型；本页不输入密钥。AI调用可能返回503，不影响手动编辑与上传。` : 'AI服务已配置，生成结果仍需人工审核；AI操作不会直接发布。');
+    }).catch(err => { if (active) setConfigMessage(`服务配置读取失败：${errorMessage(err)}。不影响手工编辑。`); });
+    return () => { active = false; };
+  }, [contentID]);
+  useEffect(() => {
+    if (content?.status !== 'processing' || dirty || disabled) return;
+    const timer = setTimeout(() => { if (!lock.current) void load().catch(() => undefined); }, 5000);
+    return () => clearTimeout(timer);
+  }, [content?.status, content?.updated_at, dirty, disabled, load]);
+
+  const setField = (key: keyof EditForm, value: string) => { setForm(old => old ? { ...old, [key]: value } : old); setAcknowledged(false); setMessage(''); };
+  const save = async () => {
+    if (lock.current || !content || !form || !dirty) return;
+    if (!AI_CATEGORIES.some(cat => cat.zh === form.category_zh && cat.en === form.category_en)) { setError('请选择固定的文章分类'); return; }
+    lock.current = true; setBusy('保存'); setError(''); setMessage('');
+    try {
+      await aiContentApi.update(contentID, { ...form, keywords: form.keywords.split(/[,，\n]/).map(word => word.trim()).filter(Boolean), version: content.version });
+      setMessage('保存成功。正文、封面或其他内容修改后，原审核已失效、排期已取消，必须重新提交人工审核。');
+      await load();
+    } catch (err) { setError(`${errorMessage(err)}；若版本冲突，请刷新查看最新内容后重新编辑。`); }
+    finally { lock.current = false; setBusy(''); }
+  };
+  const recoverManualEditing = async () => {
+    if (lock.current || !content || content.status !== 'processing' || dirty || loading) return;
+    if (!window.confirm('确认取消旧AI任务并恢复人工编辑？\n当前工作稿内容将保留，旧AI任务的晚到结果将失效；素材转为草稿且版本加1，原审核失效、排期取消，后续必须重新提交人工审核。')) return;
+    lock.current = true; setBusy('恢复人工编辑'); setError(''); setMessage('');
+    try {
+      // 编辑契约要求至少一个可编辑字段；保留当前值，由服务端取消旧任务并递增版本。
+      await aiContentApi.update(contentID, { image_prompt: content.image_prompt || '', version: content.version });
+      await load();
+      setMessage('恢复请求成功，状态与任务记录已刷新。旧AI任务结果不能覆盖新版本；后续编辑必须重新提交人工审核。');
+    } catch (err) {
+      const recoveryError = `${errorMessage(err)}；恢复请求未确认成功，请查看最新状态与任务记录；若版本冲突，请刷新后重试。`;
+      await load().catch(() => undefined);
+      setError(recoveryError);
+    }
+    finally { lock.current = false; setBusy(''); }
+  };
+  const runAction = async (action: AIAction, extra: Record<string, unknown> = {}) => {
+    if (lock.current || !content || dirty || loading) return;
+    if (action === 'approve' && !acknowledged) { setError('请先明确确认已人工核对全文和所有警告'); return; }
+    if (action === 'reject' && !note.trim()) { setError('退回修改必须填写审核意见'); return; }
+    const confirmation: Partial<Record<AIAction, string>> = {
+      approve: `确认通过版本 v${content.version} 的人工审核？请确保企业事实、中文英文内容、图片与警告均已核实。`,
+      publish_now: '确认立即发布此已审核版本到官网？', archive: '确认归档此素材？原始文件及历史记录会保留；已发布稿需先撤回。',
+      withdraw: '确认撤回此已发布文章并进入修改流程？文章会从.com与.cn两站暂时下架，修改后必须重新人工审核才能发布。已发布新闻ID与历史记录由服务端保留。',
+      process: 'AI整理可能改写当前工作稿并使已有审核失效，确定继续？',
+      retry: '确认手工重试失败任务？服务未配置时仍将失败，不会绕过人工审核。',
+      attach_image: '确认将此图片设为封面？原审核和排期将失效，需要重新审核。',
+    };
+    if (confirmation[action] && !window.confirm(confirmation[action])) return;
+    lock.current = true; setBusy(actionNames[action]); setError(''); setMessage('');
+    try {
+      await aiContentApi.action(contentID, action, content.version, extra);
+      setMessage(`${actionNames[action]}请求成功，以下状态与记录以服务器返回为准。${['process', 'image', 'attach_image'].includes(action) ? '封面或正文变更后必须重新审核。' : ''}`);
+      setNote(''); await load();
+    } catch (err) {
+      const actionError = `${errorMessage(err)}；请求未确认成功，请查看当前状态与任务记录后重试。`;
+      await load().catch(() => undefined);
+      setError(actionError);
+    }
+    finally { lock.current = false; setBusy(''); }
+  };
+  const schedule = () => {
+    try { const utc = beijingInputToUTC(scheduledAt); if (!window.confirm(`确认北京时间 ${scheduledAt.replace('T', ' ')} 排期？\nUTC存储：${utc}`)) return; void runAction('schedule', { scheduled_at: utc }); }
+    catch (err) { setError(errorMessage(err)); }
+  };
+  const refresh = () => {
+    if (dirty && !window.confirm('刷新将丢弃未保存修改，是否继续？')) return;
+    setError(''); void load().catch(() => undefined);
+  };
+  const download = async () => {
+    if (lock.current || !detail?.source) return;
+    lock.current = true; setBusy('下载原始Word'); setError('');
+    try { await aiContentApi.downloadSource(detail.source.id, detail.source.filename); }
+    catch (err) { setError(errorMessage(err)); }
+    finally { lock.current = false; setBusy(''); }
+  };
+
+  const warnings = stringList(content?.warnings);
+  const actionDisabled = disabled || dirty;
+  const approved = content?.status === 'approved' && content.reviewed_version === content.version && !!content.reviewed_by;
+  const canEdit = !!content && !['published', 'archived', 'processing'].includes(content.status);
+
+  return <div className="p-8 max-w-7xl space-y-6">
+    <div className="flex flex-wrap items-center justify-between gap-4"><div className="flex items-center gap-4"><Link to="/admin/ai-content"><Button variant="ghost" size="sm"><ArrowLeft className="w-4 h-4 mr-2" />返回运营中心</Button></Link><h1 className="text-3xl font-bold text-industrial-dark">AI素材详情 #{id}</h1></div><Button variant="outline" disabled={disabled} onClick={refresh}><RefreshCw className="w-4 h-4 mr-2" />刷新</Button></div>
+    {error && <div role="alert" className="flex gap-2 p-4 rounded-lg bg-red-50 text-red-600"><AlertCircle className="w-5 h-5 shrink-0" />{error}</div>}
+    {message && <div role="status" className="p-4 rounded-lg bg-green-50 text-green-700">{message}</div>}
+    {loading && <p className="text-center py-8 text-secondary">加载中…</p>}
+    {!loading && !detail && <p className="text-secondary">未能读取素材，请检查错误信息并重试。</p>}
+    {detail && content && form && <>
+      <Card className="border-none shadow-sm"><CardContent className="pt-6 space-y-3"><div className="flex flex-wrap items-center gap-3"><span className="rounded-full bg-blue-50 text-blue-700 px-3 py-1 text-sm">{AI_STATUSES[content.status] || content.status}</span><span className="text-sm">当前版本 v{content.version} · 审核版本 {content.reviewed_version ?? '无'}</span>{content.news_id && <span className="text-sm">已关联新闻 #{content.news_id}</span>}<span className="text-sm text-secondary">更新：{beijingTime(content.updated_at)}（北京时间）</span></div>
+        <p className="text-sm text-secondary">{configMessage}</p>
+        {!canEdit && <p className="text-amber-800 text-sm">{content.status === 'published' ? '已发布稿不能直接覆盖或归档；请在下方执行“撤回修改”，两站暂时下架后再编辑和重新审核。' : content.status === 'processing' ? 'AI处理中，页面自动刷新，也可手动刷新查看任务结果。若请求中断或任务长期未完成，可确认取消旧AI任务并恢复人工编辑；恢复后必须重新审核。' : '已归档素材只读，原件与历史记录保留。'}</p>}
+        {content.status === 'processing' && <Button type="button" variant="outline" aria-label="取消旧AI任务并恢复人工编辑" disabled={disabled || dirty} onClick={() => void recoverManualEditing()}>{busy === '恢复人工编辑' ? '恢复中…' : '取消旧AI任务并恢复人工编辑'}</Button>}
+        {dirty && <p role="status" className="text-amber-800 bg-amber-50 rounded p-3 text-sm">有未保存修改，审核、AI操作与发布按钮已停用。保存任何正文或封面编辑后必须重新审核，原排期将取消。</p>}
+      </CardContent></Card>
+      <form className="space-y-6" onSubmit={e => { e.preventDefault(); void save(); }}>
+        <fieldset disabled={disabled || !canEdit} className="space-y-6 min-w-0">
+          <Card className="border-none shadow-sm"><CardHeader><CardTitle>中英文标题、摘要及SEO</CardTitle></CardHeader><CardContent className="space-y-4">
+            <div className="grid md:grid-cols-2 gap-4">{([['title_zh', '中文标题'], ['title_en', '英文标题']] as const).map(([key, label]) => <label key={key} className="space-y-2"><span className="text-sm font-medium">{label}</span><Input value={form[key]} onChange={e => setField(key, e.target.value)} /></label>)}</div>
+            <label className="block space-y-2"><span className="text-sm font-medium">固定文章分类</span><select className="block w-full md:w-80 h-10 px-3 rounded-md border border-input bg-background text-sm" value={form.category_zh} onChange={e => { const cat = AI_CATEGORIES.find(c => c.zh === e.target.value); if (cat) { setForm(old => old ? { ...old, category_zh: cat.zh, category_en: cat.en } : old); setAcknowledged(false); } }}>{!AI_CATEGORIES.some(cat => cat.zh === form.category_zh) && <option value={form.category_zh}>请选择有效分类（当前：{form.category_zh}）</option>}{AI_CATEGORIES.map(cat => <option value={cat.zh} key={cat.zh}>{cat.zh} / {cat.en}</option>)}</select></label>
+            <div className="grid md:grid-cols-2 gap-4">{([['summary_zh', '中文摘要'], ['summary_en', '英文摘要']] as const).map(([key, label]) => <label key={key} className="space-y-2"><span className="text-sm font-medium">{label}</span><Textarea value={form[key]} rows={3} onChange={e => setField(key, e.target.value)} /></label>)}</div>
+            <div className="grid md:grid-cols-2 gap-4"><label className="space-y-2"><span className="text-sm font-medium">SEO标题</span><Input value={form.seo_title} onChange={e => setField('seo_title', e.target.value)} /></label><label className="space-y-2"><span className="text-sm font-medium">SEO关键词（逗号分隔）</span><Input value={form.keywords} onChange={e => setField('keywords', e.target.value)} /></label></div>
+            <label className="block space-y-2"><span className="text-sm font-medium">SEO描述</span><Textarea value={form.seo_description} rows={2} onChange={e => setField('seo_description', e.target.value)} /></label>
+          </CardContent></Card>
+          <Card className="border-none shadow-sm"><CardHeader><CardTitle>文章正文</CardTitle><p className="text-sm text-secondary">纯文本编辑，用空行分隔段落。保存正文编辑必须重新审核。</p></CardHeader><CardContent className="space-y-4">{([['content_zh', '中文正文'], ['content_en', '英文正文']] as const).map(([key, label]) => <label key={key} className="block space-y-2"><span className="text-sm font-medium">{label}</span><Textarea value={form[key]} rows={12} className="font-mono text-sm" onChange={e => setField(key, e.target.value)} /></label>)}</CardContent></Card>
+          <Card className="border-none shadow-sm"><CardHeader><CardTitle>封面与图片Prompt</CardTitle><p className="text-sm text-secondary">手动上传复用原图片接口；封面修改后需保存并重新审核。</p></CardHeader><CardContent className="space-y-4"><ImageUpload value={form.image} onChange={url => setField('image', url)} label="文章封面" /><label className="block space-y-2"><span className="text-sm font-medium">图片生成Prompt</span><Textarea value={form.image_prompt} rows={4} onChange={e => setField('image_prompt', e.target.value)} placeholder="填写图片主题、风格、构图与禁止出现的元素" /></label>{content.image_suggestions && <details className="text-sm"><summary className="cursor-pointer">AI图片建议</summary><pre className="whitespace-pre-wrap break-words mt-2">{showJSON(content.image_suggestions)}</pre></details>}</CardContent></Card>
+          <Button type="submit" disabled={disabled || !dirty || !canEdit} className="gap-2"><Save className="w-4 h-4" />{busy === '保存' ? '保存中…' : '保存内容（重新审核）'}</Button>
+        </fieldset>
+      </form>
+      <Card className="border-none shadow-sm"><CardHeader><CardTitle>AI整理与图片库</CardTitle></CardHeader><CardContent className="space-y-4">
+        <div className="flex flex-wrap gap-3"><Button disabled={actionDisabled || !canEdit} onClick={() => void runAction('process')}>AI整理文章</Button><Button variant="outline" disabled={actionDisabled || !canEdit || !form.image_prompt.trim()} onClick={() => void runAction('image', { prompt: form.image_prompt.trim() })}>{detail.images.length ? '重新生成图片' : '生成图片'}</Button><p className="text-sm text-secondary self-center">先保存Prompt再生成；未配置服务不会假成功。</p></div>
+        {detail.images.length === 0 ? <p className="text-sm text-secondary">图片库暂无记录，可生成或手动上传封面。</p> : <div className="grid grid-cols-2 md:grid-cols-4 gap-4">{detail.images.map(image => <div key={image.id} className="border rounded-lg p-3 space-y-2"><img src={image.url} alt={image.prompt || '图库图片'} className="h-32 w-full object-cover rounded" /><p className="text-xs text-secondary line-clamp-3">{image.prompt || '图片'} · {beijingTime(image.created_at)}</p><Button size="sm" variant="outline" disabled={actionDisabled || !canEdit || image.url === content.image} onClick={() => void runAction('attach_image', { url: image.url, ...((image.key || image.r2_key) ? { key: image.key || image.r2_key } : {}) })}>{image.url === content.image ? '当前封面' : '选择为封面'}</Button></div>)}</div>}
+        {content.internal_links && <details className="text-sm"><summary className="cursor-pointer">建议内部链接</summary><pre className="whitespace-pre-wrap break-words mt-2">{showJSON(content.internal_links)}</pre></details>}
+      </CardContent></Card>
+      <Card className="border-none shadow-sm"><CardHeader><CardTitle>人工审核与警告确认</CardTitle></CardHeader><CardContent className="space-y-4">
+        <div className="bg-amber-50 text-amber-800 rounded p-4 text-sm"><p className="font-medium">以下警告和内容须由人工确认，不能以AI输出替代事实核实。</p>{warnings.length ? <ul className="list-disc pl-5 mt-2 space-y-1">{warnings.map((warning, i) => <li key={i} className="whitespace-pre-wrap break-words">{warning}</li>)}</ul> : <p className="mt-2">服务器未返回警告，仍需核对中英文内容、企业事实和图片。</p>}</div>
+        <Textarea aria-label="审核意见" value={note} disabled={disabled} onChange={e => setNote(e.target.value)} placeholder="审核意见（退回时必填）" rows={3} />
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={acknowledged} disabled={actionDisabled || content.status !== 'pending_review'} onChange={e => setAcknowledged(e.target.checked)} className="mt-1" />我已人工核对当前版本全文、企业事实、图片及全部警告，明确确认可通过审核。</label>
+        <div className="flex flex-wrap gap-3"><Button disabled={actionDisabled || !['imported', 'draft', 'failed'].includes(content.status)} onClick={() => void runAction('submit_review')}>提交审核</Button><Button disabled={actionDisabled || content.status !== 'pending_review' || !acknowledged} onClick={() => void runAction('approve', { note: note.trim(), acknowledge_warnings: true })}>审核通过</Button><Button variant="outline" disabled={actionDisabled || content.status !== 'pending_review' || !note.trim()} onClick={() => void runAction('reject', { note: note.trim() })}>退回修改</Button></div>
+      </CardContent></Card>
+      <Card className="border-none shadow-sm"><CardHeader><CardTitle>排期与发布</CardTitle></CardHeader><CardContent className="space-y-4">
+        <p className="text-sm text-secondary">仅当前版本审核有效的已审核素材可排期或立即发布。时间输入与展示固定为Asia/Shanghai，发送UTC ISO时间给服务端。</p>
+        <p className={`text-sm ${scheduleConfig?.enabled ? 'text-green-700' : 'text-amber-800'}`}>{scheduleConfig ? scheduleConfig.enabled ? '定时调度已启用；已审核且到期的排期稿由Cron发布。' : '定时调度已关闭，Cron不会发布排期稿；请先在运营配置启用，或对已审核稿手动立即发布。' : '排期配置未能读取，无法确认Cron开关；请在运营中心检查。'}</p>
+        {content.status === 'published' && <div className="rounded-lg bg-amber-50 p-4 space-y-3"><p className="text-sm text-amber-800">撤回修改会从.com与.cn两站暂时下架，修改后必须重新审核。不会直接销毁原始文件与发布记录。</p><Button variant="outline" disabled={actionDisabled} onClick={() => void runAction('withdraw')}>已发布 · 撤回修改</Button></div>}
+        {content.scheduled_at && <p className="font-medium">当前排期：{beijingTime(content.scheduled_at)}（北京时间）</p>}
+        <div className="flex flex-wrap items-end gap-3"><label className="space-y-2"><span className="block text-sm">发布时间（北京时间）</span><Input type="datetime-local" value={scheduledAt} disabled={actionDisabled || !approved} onChange={e => setScheduledAt(e.target.value)} /></label><Button disabled={actionDisabled || !approved || !scheduledAt} onClick={schedule}>确认排期</Button><Button variant="outline" disabled={actionDisabled || !['scheduled', 'failed'].includes(content.status)} onClick={() => void runAction('cancel_schedule')}>取消排期</Button><Button disabled={actionDisabled || !approved} onClick={() => void runAction('publish_now')}>已审核 · 立即发布</Button></div>
+        <div className="flex flex-wrap items-center gap-2"><span className="text-sm text-secondary">建议下一周（按已保存配置）：</span>{scheduleConfig ? nextWeekSuggestions(new Date(), scheduleConfig).map(value => <Button key={value} size="sm" variant="outline" disabled={actionDisabled || !approved} onClick={() => setScheduledAt(value)}>{`周${['日', '一', '二', '三', '四', '五', '六'][new Date(`${value.slice(0, 10)}T00:00:00Z`).getUTCDay()]}`} {value.replace('T', ' ')}</Button>) : <span className="text-sm text-secondary">请先成功读取配置</span>}</div>
+        <div className="flex flex-wrap gap-3 border-t pt-4"><Button variant="outline" disabled={actionDisabled || content.status !== 'failed'} onClick={() => void runAction('retry')}>失败 · 手动重试</Button><Button variant="outline" disabled={actionDisabled || ['published', 'archived', 'processing'].includes(content.status)} onClick={() => void runAction('archive')}>归档素材（保留记录）</Button>{busy && <p role="status" className="text-sm text-secondary self-center">{busy}中，请勿重复操作…</p>}</div>
+      </CardContent></Card>
+      <Card className="border-none shadow-sm"><CardHeader><CardTitle>原始文件与原文（仅鉴权访问）</CardTitle></CardHeader><CardContent className="space-y-4">{detail.source ? <><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-medium break-all">{detail.source.filename}</p><p className="text-xs text-secondary">来源 #{detail.source.id} · {beijingTime(detail.source.created_at)}</p></div><Button variant="outline" disabled={disabled} onClick={() => void download()}><Download className="w-4 h-4 mr-2" />下载原始Word</Button></div><details><summary className="cursor-pointer text-sm font-medium">查看原文</summary><pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words bg-gray-50 p-4 rounded text-sm">{detail.source.raw_text || '暂无解析原文'}</pre></details><details><summary className="cursor-pointer text-sm">查看原文件解析结构 / 哈希</summary><p className="text-xs text-secondary break-all mt-2">{detail.source.file_hash}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs mt-2">{showJSON(detail.source.parsed_json)}</pre></details></> : <p className="text-secondary">暂无来源文件记录</p>}</CardContent></Card>
+      <div className="grid xl:grid-cols-2 gap-6">
+        <Card className="border-none shadow-sm"><CardHeader><CardTitle>AI任务与版本记录</CardTitle></CardHeader><CardContent>{detail.tasks.length === 0 ? <p className="text-secondary">暂无AI任务</p> : <div className="divide-y">{detail.tasks.map(task => <div key={task.id} className="py-3 space-y-2 text-sm"><p className="font-medium">#{task.id} · {task.type} · {task.status} · {task.model || '未指定模型'}</p><p className="text-xs text-secondary">{beijingTime(task.created_at)} → {beijingTime(task.completed_at)}</p>{task.error && <p className="text-red-600 whitespace-pre-wrap break-words">{task.error}</p>}<details><summary className="cursor-pointer">输入版本 / 输出快照</summary><pre className="mt-2 bg-gray-50 p-2 rounded max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{showJSON(task.input_snapshot)}</pre><pre className="mt-2 bg-gray-50 p-2 rounded max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{showJSON(task.output_snapshot)}</pre></details></div>)}</div>}</CardContent></Card>
+        <Card className="border-none shadow-sm"><CardHeader><CardTitle>人工审核记录</CardTitle></CardHeader><CardContent>{detail.reviews.length === 0 ? <p className="text-secondary">暂无审核记录</p> : <div className="divide-y">{detail.reviews.map(review => <div key={review.id} className="py-3 text-sm space-y-2"><p className="font-medium">#{review.id} · {review.decision} · v{review.version}</p><p className="text-xs text-secondary">审核人：{review.reviewer || '服务端记录'} · {beijingTime(review.created_at)}</p><p className="whitespace-pre-wrap break-words">{review.note || '无附加意见'}</p></div>)}</div>}</CardContent></Card>
+        <Card className="border-none shadow-sm"><CardHeader><CardTitle>排期与重试历史</CardTitle></CardHeader><CardContent>{detail.schedules.length === 0 ? <p className="text-secondary">暂无排期</p> : <div className="divide-y">{detail.schedules.map(record => <div key={record.id} className="py-3 text-sm space-y-2"><p className="font-medium">#{record.id} · {record.status} · {beijingTime(record.scheduled_at)}（北京时间）</p><p>尝试 {record.attempts} 次 · 下次重试 {beijingTime(record.next_retry_at)}</p>{record.last_error && <p className="text-red-600 whitespace-pre-wrap">{record.last_error}</p>}</div>)}</div>}</CardContent></Card>
+        <Card className="border-none shadow-sm"><CardHeader><CardTitle>素材发布日志</CardTitle></CardHeader><CardContent>{detail.logs.length === 0 ? <p className="text-secondary">暂无发布日志</p> : <div className="divide-y">{detail.logs.map(log => <div key={log.id} className="py-3 text-sm space-y-2"><p className="font-medium">{AI_STATUSES[log.status as AIStatus] || log.status} · 尝试 {log.attempt ?? '—'}</p><p className="text-xs text-secondary">{beijingTime(log.created_at)}（北京时间）</p><p className="whitespace-pre-wrap break-words">{log.message}</p></div>)}</div>}</CardContent></Card>
+      </div>
+    </>}
+  </div>;
+}

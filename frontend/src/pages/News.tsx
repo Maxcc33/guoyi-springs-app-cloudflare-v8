@@ -15,6 +15,7 @@ interface NewsItem {
   summary_en: string;
   image: string;
   created_at: string;
+  published_at?: string;
 }
 
 // 固定的3个分类，按展示顺序排列
@@ -114,7 +115,7 @@ export default function News() {
                 const title = language === 'zh' ? news.title_zh : (news.title_en || news.title_zh);
                 const category = language === 'zh' ? news.category_zh : (news.category_en || news.category_zh);
                 const summary = language === 'zh' ? news.summary_zh : (news.summary_en || news.summary_zh);
-                const date = news.created_at?.slice(0, 10) || '';
+                const date = (news.published_at || news.created_at)?.slice(0, 10) || '';
 
                 // 分类对应颜色
                 const categoryColor =

@@ -23,6 +23,8 @@ import ProductsList from './pages/admin/ProductsList';
 import ProductsEdit from './pages/admin/ProductsEdit';
 import BannersList from './pages/admin/BannersList';
 import AdminSettings from './pages/admin/Settings';
+import AIContent from './pages/admin/AIContent';
+import AIContentEdit from './pages/admin/AIContentEdit';
 
 const queryClient = new QueryClient();
 
@@ -61,6 +63,8 @@ const App = () => (
               <Route index element={<Dashboard />} />
               <Route path="news" element={<NewsList />} />
               <Route path="news/:id" element={<NewsEdit />} />
+              <Route path="ai-content" element={<AIContent />} />
+              <Route path="ai-content/:id" element={<AIContentEdit />} />
               <Route path="products" element={<ProductsList />} />
               <Route path="products/:id" element={<ProductsEdit />} />
               <Route path="banners" element={<BannersList />} />
