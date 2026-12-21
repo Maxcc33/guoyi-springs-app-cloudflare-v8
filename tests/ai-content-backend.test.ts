@@ -715,6 +715,58 @@ describe("structured imports and withdrawal revisions", () => {
     expect(detail.content.content_zh).not.toContain("计划说明");
     expect(JSON.parse(detail.content.keywords)).toEqual(["测试", "弹簧"]);
   });
+  it("imports styled Word sections and alias tables, retaining source without publishing or overwriting edits", async () => {
+    const paragraph = (text: string, style = "") => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}<w:r><w:t>${text}</w:t></w:r></w:p>`;
+    const table = (rows: string[][]) => `<w:tbl>${rows.map((row) => `<w:tr>${row.map((cell) => `<w:tc>${paragraph(cell)}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>`;
+    const x = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${[
+      paragraph("匿名材料选型示例", "Heading1"),
+      paragraph("SEO 标题：匿名 SEO 示例"),
+      paragraph("SEO 描述：匿名描述，不包含企业能力承诺。"),
+      paragraph("关键词：匿名材料，匿名选型"),
+      paragraph("所属分类：技术文章"),
+      paragraph("正文", "Heading2"), paragraph("匿名正文第一段。"),
+      table([["参数", "材料甲", "材料乙"], ["匿名指标", "值甲", "值乙"]]),
+      paragraph("匿名正文第二段。"),
+      paragraph("适合配图建议", "Heading2"), paragraph("匿名材料对比图。"),
+      paragraph("内部链接建议", "Heading2"),
+      table([["位置", "目标页面", "锚文本"], ["首段", "/products", "匿名产品"]]),
+      paragraph("References", "Heading2"), paragraph("匿名参考说明。"),
+    ].join("")}</w:body></w:document>`;
+    const bytes = zipSync({ "word/document.xml": strToU8(x) }, { mtime: new Date("2020-01-01T00:00:00Z") });
+    const upload = () => {
+      const form = new FormData();
+      form.append("file", new File([bytes], "anonymous-layout.md.docx"));
+      return api("/import", "POST", form);
+    };
+    const before = (db.sqlite.prepare("SELECT COUNT(*) n FROM news").get() as any).n;
+    const response = await upload();
+    expect(response.status).toBe(200);
+    const { id, warnings } = await response.json() as any;
+    let detail = await (await api(`/${id}`)).json() as any;
+    expect(detail.content.title_zh).toBe("匿名材料选型示例");
+    expect(detail.content.category_zh).toBe("技术文章");
+    expect(detail.content.category_en).toBe("Technical Article");
+    expect(detail.content.seo_title).toBe("匿名 SEO 示例");
+    expect(detail.content.content_zh).toBe("匿名正文第一段。\n\n参数\t材料甲\t材料乙\n匿名指标\t值甲\t值乙\n\n匿名正文第二段。");
+    expect(JSON.parse(detail.content.image_suggestions)).toEqual(["匿名材料对比图。"]);
+    expect(JSON.parse(detail.content.internal_links).join("\n")).toContain("首段\t/products\t匿名产品");
+    expect(detail.content.content_zh).not.toMatch(/匿名材料对比图|References|匿名参考说明/);
+    expect(detail.source.raw_text).toContain("匿名参考说明。");
+    expect(JSON.parse(detail.source.parsed_json).tables).toHaveLength(2);
+    expect(warnings.join("\n")).not.toMatch(/未识别明确标题|未识别正文标识|未提取 category_zh/);
+    expect(warnings.join("\n")).toContain("尚未核实");
+    expect((db.sqlite.prepare("SELECT COUNT(*) n FROM news").get() as any).n).toBe(before);
+    expect((db.sqlite.prepare("SELECT COUNT(*) n FROM ai_facts").get() as any).n).toBe(0);
+    expect((await api(`/${id}/action`, "POST", { action: "publish_now", version: 1 })).status).toBe(409);
+    expect(new Uint8Array(await (await api(`/sources/${detail.source.id}`)).arrayBuffer())).toEqual(bytes);
+    expect((await api(`/${id}`, "PUT", { version: 1, title_zh: "管理员保留的修改" })).status).toBe(200);
+    const duplicate = await (await upload()).json() as any;
+    expect(duplicate).toMatchObject({ duplicate: true, id });
+    detail = await (await api(`/${id}`)).json() as any;
+    expect(detail.content.title_zh).toBe("管理员保留的修改");
+    expect(detail.content.version).toBe(2);
+    expect(r2.objects.size).toBe(1);
+  });
   it("withdraws atomically, edits offline, requires fresh review and republishes same news ID", async () => {
     const { id, scheduleId } = await scheduled();
     await publishSchedule(env, scheduleId);
