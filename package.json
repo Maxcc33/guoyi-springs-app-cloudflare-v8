@@ -3,10 +3,15 @@
   "type": "module",
   "packageManager": "pnpm@8.10.0",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "lint": "eslint --quiet ./src",
-    "preview": "vite preview"
+    "dev": "pnpm --dir frontend dev",
+    "build": "pnpm --dir frontend build",
+    "lint": "pnpm --dir frontend lint",
+    "preview": "pnpm --dir frontend preview",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.functions.json && pnpm --dir frontend exec tsc -p tsconfig.app.json --noEmit",
+    "worker:check": "wrangler deploy --config workers/ai-content-publisher/wrangler.toml --dry-run --outdir artifacts/worker",
+    "pages:check": "wrangler pages functions build functions --outdir artifacts/pages",
+    "check": "pnpm test && pnpm typecheck && pnpm build && pnpm pages:check && pnpm worker:check"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",
@@ -42,11 +47,14 @@
     "@tanstack/react-query": "^5.56.2",
     "@vitejs/plugin-react": "^5.1.2",
     "axios": "1.6.0",
+    "bcryptjs": "^3.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.0.0",
     "date-fns": "^3.6.0",
     "embla-carousel-react": "^8.3.0",
+    "fast-xml-parser": "^5.12.1",
+    "fflate": "^0.8.4",
     "framer-motion": "^11.0.0",
     "input-otp": "^1.2.4",
     "lucide-react": "^0.462.0",
@@ -71,8 +79,10 @@
     "zustand": "^4.5.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
     "@eslint/js": "^9.9.0",
     "@metagptx/vite-plugin-source-locator": "latest",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/aspect-ratio": "^0.4.2",
     "@tailwindcss/typography": "^0.5.15",
     "@types/node": "^22.5.5",
@@ -89,7 +99,9 @@
     "tailwindcss": "^3.4.11",
     "typescript": "^5.5.3",
     "typescript-eslint": "^8.0.1",
-    "vite": "^5.4.1"
+    "vite": "^5.4.1",
+    "vitest": "^3.2.0",
+    "wrangler": "^4.0.0"
   },
   "version": "1.0.0",
   "description": "This project is built with:",

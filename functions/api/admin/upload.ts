@@ -9,10 +9,13 @@ export const onRequestPost: PagesFunction<AdminEnv> = async (context) => {
   const admin = await requireAdmin(request, env);
   if (!admin) return jsonResponse({ error: '未授权' }, 401, request);
 
+  if (!env.R2 || !env.R2_PUBLIC_URL?.startsWith('https://')) {
+    return jsonResponse({ error: '请配置 R2 绑定及 HTTPS R2_PUBLIC_URL 后再上传图片' }, 503, request);
+  }
   try {
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
-    if (!file) return jsonResponse({ error: '未找到文件' }, 400, request);
+    if (!(file instanceof File) || file.size === 0) return jsonResponse({ error: '未找到有效文件' }, 400, request);
 
     // 验证文件类型
     const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
@@ -26,9 +29,12 @@ export const onRequestPost: PagesFunction<AdminEnv> = async (context) => {
     }
 
     // 生成唯一文件名
-    const ext = file.name.split('.').pop() || 'jpg';
+    const extensions: Record<string, string> = {
+      'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
+    };
+    const ext = extensions[file.type];
     const timestamp = Date.now();
-    const random = Math.random().toString(36).slice(2, 8);
+    const random = crypto.randomUUID();
     const key = `cms/${timestamp}-${random}.${ext}`;
 
     // 上传到 R2
@@ -36,7 +42,7 @@ export const onRequestPost: PagesFunction<AdminEnv> = async (context) => {
       httpMetadata: { contentType: file.type },
     });
 
-    const publicUrl = `${env.R2_PUBLIC_URL}/${key}`;
+    const publicUrl = `${env.R2_PUBLIC_URL.replace(/\/$/, '')}/${key}`;
     return jsonResponse({ url: publicUrl, key }, 200, request);
   } catch (e) {
     console.error('上传失败:', e);

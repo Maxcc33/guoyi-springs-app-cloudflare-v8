@@ -23,7 +23,7 @@ const emptyForm = {
   summary_zh: '', summary_en: '',
   content_zh: '', content_en: '',
   image: '',
-  published: 1,
+  published: 0,
   sort_order: 0,
 };
 
@@ -35,11 +35,20 @@ export default function NewsEdit() {
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [aiContentId, setAIContentId] = useState<number | null>(null);
 
   useEffect(() => {
+    setAIContentId(null);
+    setError('');
+    if (isNew) setForm(emptyForm);
     if (isNew) return;
+    setLoading(true);
     newsApi.get(Number(id))
       .then((data: NewsItem) => {
+        if (data.ai_content_id) {
+          setAIContentId(data.ai_content_id);
+          return;
+        }
         setForm({
           title_zh: data.title_zh || '',
           title_en: data.title_en || '',
@@ -47,9 +56,12 @@ export default function NewsEdit() {
           category_en: data.category_en || '',
           summary_zh: data.summary_zh || '',
           summary_en: data.summary_en || '',
-          content_zh: Array.isArray(JSON.parse(data.content_zh || '[]'))
-            ? JSON.parse(data.content_zh || '[]').join('\n\n')
-            : data.content_zh || '',
+          content_zh: (() => {
+            try {
+              const p = JSON.parse(data.content_zh || '[]');
+              return Array.isArray(p) ? p.join('\n\n') : data.content_zh || '';
+            } catch { return data.content_zh || ''; }
+          })(),
           content_en: (() => {
             try {
               const p = JSON.parse(data.content_en || '[]');
@@ -57,7 +69,7 @@ export default function NewsEdit() {
             } catch { return data.content_en || ''; }
           })(),
           image: data.image || '',
-          published: data.published ?? 1,
+          published: data.published ?? 0,
           sort_order: data.sort_order ?? 0,
         });
       })
@@ -69,6 +81,7 @@ export default function NewsEdit() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (aiContentId || saving) return;
     if (!form.title_zh.trim()) { setError('请填写中文标题'); return; }
     setError('');
     setSaving(true);
@@ -100,6 +113,16 @@ export default function NewsEdit() {
     );
   }
 
+  if (aiContentId) {
+    return <div className="p-8 max-w-4xl space-y-6">
+      <Link to="/admin/news"><Button variant="ghost" className="gap-2"><ArrowLeft className="w-4 h-4" />返回新闻列表</Button></Link>
+      <Card className="border-none shadow-sm"><CardHeader><CardTitle>此文章由AI内容运营中心管理</CardTitle></CardHeader><CardContent className="space-y-4">
+        <p className="text-secondary">关联素材 #{aiContentId}，普通新闻编辑器不能修改、切换发布或绕过人工审核。请到运营中心查看审核、排期和发布记录。</p>
+        <Link to={`/admin/ai-content/${aiContentId}`}><Button>进入AI运营详情</Button></Link>
+      </CardContent></Card>
+    </div>;
+  }
+
   return (
     <div className="p-8 max-w-4xl">
       <div className="flex items-center gap-4 mb-8">
@@ -108,7 +131,7 @@ export default function NewsEdit() {
             <ArrowLeft className="w-4 h-4" /> 返回列表
           </Button>
         </Link>
-        <h1 className="text-3xl font-bold text-industrial-dark">{isNew ? '发布新文章' : '编辑文章'}</h1>
+        <h1 className="text-3xl font-bold text-industrial-dark">{isNew ? '新建文章（默认草稿）' : '编辑文章'}</h1>
       </div>
 
       {error && (

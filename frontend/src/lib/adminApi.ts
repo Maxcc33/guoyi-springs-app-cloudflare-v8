@@ -106,6 +106,7 @@ export interface NewsItem {
   content_en: string;
   image: string;
   published: number;
+  ai_content_id?: number | null;
   sort_order: number;
   created_at: string;
   updated_at: string;

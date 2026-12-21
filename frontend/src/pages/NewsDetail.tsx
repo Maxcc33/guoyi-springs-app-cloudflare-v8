@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Calendar, ArrowLeft, Share2 } from 'lucide-react';
 import { useLanguage } from '@/components/LanguageContext';
+import { mountArticleMeta } from '@/lib/articleMeta';
 
 interface NewsDetail {
   id: number;
@@ -17,6 +18,11 @@ interface NewsDetail {
   content_en: string;
   image: string;
   created_at: string;
+  published_at?: string;
+  updated_at?: string;
+  seo_title?: string;
+  seo_description?: string;
+  keywords?: string;
 }
 
 interface RelatedNews {
@@ -43,6 +49,7 @@ export default function NewsDetail() {
     fetch(`${apiBase}/api/cms/news/${id}`)
       .then(r => {
         if (r.status === 404) { setNotFound(true); return null; }
+        if (!r.ok) throw new Error('文章加载失败');
         return r.json();
       })
       .then(data => {
@@ -60,6 +67,17 @@ export default function NewsDetail() {
       })
       .catch(console.error);
   }, [id]);
+
+  useEffect(() => {
+    if (!news) return;
+    return mountArticleMeta({
+      id: news.id,
+      title: language === 'zh' ? (news.seo_title || news.title_zh) : (news.title_en || news.seo_title || news.title_zh),
+      description: language === 'zh' ? (news.seo_description || news.summary_zh) : (news.summary_en || news.seo_description || news.summary_zh),
+      keywords: news.keywords, image: news.image,
+      publishedAt: news.published_at || news.created_at, updatedAt: news.updated_at,
+    });
+  }, [news, language]);
 
   if (loading) {
     return (
@@ -92,14 +110,14 @@ export default function NewsDetail() {
 
   const title = language === 'zh' ? news.title_zh : (news.title_en || news.title_zh);
   const category = language === 'zh' ? news.category_zh : (news.category_en || news.category_zh);
-  const date = news.created_at?.slice(0, 10) || '';
+  const date = (news.published_at || news.created_at)?.slice(0, 10) || '';
 
   // 内容解析：支持 JSON 数组（段落数组）或纯文本
   let contentParagraphs: string[] = [];
   const rawContent = language === 'zh' ? news.content_zh : (news.content_en || news.content_zh);
   try {
     const parsed = JSON.parse(rawContent);
-    if (Array.isArray(parsed)) contentParagraphs = parsed;
+    if (Array.isArray(parsed)) contentParagraphs = parsed.filter((paragraph): paragraph is string => typeof paragraph === 'string');
     else contentParagraphs = [rawContent];
   } catch {
     contentParagraphs = rawContent ? rawContent.split('\n').filter(Boolean) : [];

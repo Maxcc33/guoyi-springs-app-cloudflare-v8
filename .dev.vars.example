@@ -1,0 +1,16 @@
+# 复制为 .dev.vars 后仅用于本地/测试环境；生产用 Cloudflare Pages Secrets。
+# 切勿提交真实 .dev.vars，切勿改成 VITE_*，切勿将测试环境绑定到生产数据库。
+ADMIN_JWT_SECRET=
+R2_PUBLIC_URL=
+CONTENT_SOURCE_ENCRYPTION_KEY=
+AI_TEXT_API_KEY=
+AI_TEXT_BASE_URL=
+AI_TEXT_MODEL=
+AI_IMAGE_API_KEY=
+AI_IMAGE_BASE_URL=
+AI_IMAGE_MODEL=
+# 仅特定旧初始化账号迁移需要，见 docs/ADMIN_AUTH_MIGRATION.md。
+ADMIN_LEGACY_BOOTSTRAP_HASH=
+# 原有留言服务配置继续保留；不要在这里填写或提交线上密钥。
+RESEND_API_KEY=
+WECHAT_WEBHOOK_URL=

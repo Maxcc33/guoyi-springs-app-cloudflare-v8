@@ -1,0 +1,110 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { aiContentApi, AIConfig, AIFact, errorMessage, beijingTime } from '@/lib/aiContentApi';
+
+export default function AIContentSettings() {
+  const [facts, setFacts] = useState<AIFact[]>([]);
+  const [factsLoading, setFactsLoading] = useState(true);
+  const [factsError, setFactsError] = useState('');
+  const [statement, setStatement] = useState('');
+  const [editing, setEditing] = useState<number | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [factsBusy, setFactsBusy] = useState(false);
+  const factLock = useRef(false);
+  const [config, setConfig] = useState<AIConfig | null>(null);
+  const [configLoading, setConfigLoading] = useState(true);
+  const [configError, setConfigError] = useState('');
+  const [configBusy, setConfigBusy] = useState(false);
+  const configLock = useRef(false);
+  const [message, setMessage] = useState('');
+
+  const loadFacts = useCallback(async () => {
+    setFactsLoading(true); setFactsError('');
+    try { setFacts((await aiContentApi.facts()).list); }
+    catch (error) { setFactsError(errorMessage(error)); }
+    finally { setFactsLoading(false); }
+  }, []);
+  const loadConfig = useCallback(async () => {
+    setConfigLoading(true); setConfigError('');
+    try {
+      const loaded = await aiContentApi.config();
+      setConfig({ ...loaded, schedule: loaded.schedule || { weekdays: [1, 3, 5], time: '09:00', timezone: 'Asia/Shanghai', enabled: false } });
+    } catch (error) { setConfigError(errorMessage(error)); }
+    finally { setConfigLoading(false); }
+  }, []);
+  useEffect(() => { void loadFacts(); void loadConfig(); }, [loadFacts, loadConfig]);
+
+  const saveFact = async () => {
+    if (factLock.current || !confirmed || !statement.trim()) return;
+    if (!window.confirm(`确认该陈述已经人工核实并可作为AI引用的企业事实？\n\n${statement.trim()}`)) return;
+    factLock.current = true; setFactsBusy(true); setFactsError(''); setMessage('');
+    try {
+      if (editing !== null) await aiContentApi.updateFact(editing, statement.trim());
+      else await aiContentApi.createFact(statement.trim());
+      setStatement(''); setEditing(null); setConfirmed(false); setMessage('企业事实已确认保存。'); await loadFacts();
+    } catch (error) { setFactsError(errorMessage(error)); }
+    finally { factLock.current = false; setFactsBusy(false); }
+  };
+  const deleteFact = async (fact: AIFact) => {
+    if (factLock.current || !window.confirm(`确认撤销此企业事实？之后AI不应再将其作为已确认依据。\n\n${fact.statement}`)) return;
+    factLock.current = true; setFactsBusy(true); setFactsError(''); setMessage('');
+    try {
+      await aiContentApi.deleteFact(fact.id);
+      if (editing === fact.id) { setEditing(null); setStatement(''); setConfirmed(false); }
+      setMessage('已撤销企业事实确认。'); await loadFacts();
+    } catch (error) { setFactsError(errorMessage(error)); }
+    finally { factLock.current = false; setFactsBusy(false); }
+  };
+  const saveConfig = async () => {
+    if (configLock.current || !config) return;
+    if (!config.schedule.weekdays.length) { setConfigError('请至少选择一个每周排期日'); return; }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(config.schedule.time)) { setConfigError('请输入有效时间（HH:mm）'); return; }
+    for (const url of [config.text_base_url, config.image_base_url]) {
+      if (url) {
+        try { const parsed = new URL(url); if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error(); }
+        catch { setConfigError('服务地址须为公网HTTPS地址，且不含账号、密码、查询参数或密钥'); return; }
+      }
+    }
+    configLock.current = true; setConfigBusy(true); setConfigError(''); setMessage('');
+    try { await aiContentApi.saveConfig({ ...config, schedule: { ...config.schedule, timezone: 'Asia/Shanghai' } }); setMessage('非密钥配置已保存；每篇文章仍需人工审核后排期。'); await loadConfig(); }
+    catch (error) { setConfigError(errorMessage(error)); }
+    finally { configLock.current = false; setConfigBusy(false); }
+  };
+  const updateConfig = (key: 'text_model' | 'image_model' | 'text_base_url' | 'image_base_url', value: string) => setConfig(old => old ? { ...old, [key]: value } : old);
+
+  return <div className="space-y-6">
+    {message && <p role="status" className="rounded-lg p-4 bg-green-50 text-green-700">{message}</p>}
+    <Card className="border-none shadow-sm"><CardHeader className="flex flex-row items-center justify-between"><CardTitle>企业事实库</CardTitle><Button variant="outline" disabled={factsLoading || factsBusy} onClick={() => void loadFacts()}>刷新</Button></CardHeader><CardContent className="space-y-4">
+      <p className="text-sm text-secondary">仅录入经过您核实的陈述，旧网站宣传文案不会自动成为事实。新增与修改均须明确确认；删除即撤销确认。</p>
+      {factsError && <p role="alert" className="text-red-600">{factsError}</p>}
+      {factsLoading ? <p>加载中…</p> : facts.length === 0 ? <p className="text-secondary">暂无已确认企业事实</p> : <div className="divide-y">{facts.map(fact => <div key={fact.id} className="py-3 flex flex-wrap items-start gap-3"><div className="flex-1 min-w-48"><p className="whitespace-pre-wrap">{fact.statement}</p><p className="text-xs text-secondary mt-1">#{fact.id} · {beijingTime(fact.created_at)}</p></div><Button variant="outline" disabled={factsBusy} onClick={() => { setEditing(fact.id); setStatement(fact.statement); setConfirmed(false); }}>编辑</Button><Button variant="outline" disabled={factsBusy} onClick={() => void deleteFact(fact)}>撤销确认</Button></div>)}</div>}
+      <form className="border-t pt-4 space-y-3" onSubmit={e => { e.preventDefault(); void saveFact(); }}>
+        <label className="block text-sm font-medium" htmlFor="ai-fact">{editing !== null ? `修改事实 #${editing}` : '新增企业事实'}</label>
+        <Textarea id="ai-fact" value={statement} disabled={factsBusy} onChange={e => { setStatement(e.target.value); setConfirmed(false); }} placeholder="输入已经核实的企业事实，不填写未经证实的参数或承诺" rows={3} />
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={factsBusy} onChange={e => setConfirmed(e.target.checked)} className="mt-1" />我已人工核实以上陈述，明确确认允许AI参考此事实。</label>
+        <div className="flex gap-2"><Button type="submit" disabled={!confirmed || !statement.trim() || factsBusy || factsLoading}>{factsBusy ? '保存中…' : '确认并保存事实'}</Button>{editing !== null && <Button type="button" variant="outline" disabled={factsBusy} onClick={() => { setEditing(null); setStatement(''); setConfirmed(false); }}>取消编辑</Button>}</div>
+      </form>
+    </CardContent></Card>
+    <Card className="border-none shadow-sm"><CardHeader className="flex flex-row items-center justify-between"><CardTitle>AI服务与每周排期配置</CardTitle><Button variant="outline" disabled={configLoading || configBusy} onClick={() => void loadConfig()}>刷新</Button></CardHeader><CardContent className="space-y-4">
+      <p className="text-sm text-secondary">此页仅保存非密钥选项。请由管理员在Cloudflare Pages设置server-only secrets：AI_TEXT_API_KEY、AI_IMAGE_API_KEY，不要在前端、VITE变量或服务地址中放入密钥。服务采用OpenAI-compatible接口；模型不默认写死。</p>
+      <p className="text-sm text-secondary">Word导入还需CONTENT_SOURCE_ENCRYPTION_KEY（32字节密钥，编码遵循部署说明）；原件加密保存，仅鉴权下载。这里不接受或回显任何密钥。</p>
+      {configError && <p role="alert" className="text-red-600">{configError}</p>}
+      {configLoading ? <p>加载中…</p> : !config ? <p className="text-secondary">无法读取配置，请检查API并重试；不会以默认数据假装已配置。</p> : <form className="space-y-5" onSubmit={e => { e.preventDefault(); void saveConfig(); }}>
+        <div className="grid md:grid-cols-2 gap-4">
+          <div className={`p-3 rounded-lg text-sm ${config.text_configured ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-800'}`}>文本服务：{config.text_configured ? '已配置' : '未配置 / 暂不可用（调用将显示503）'}</div>
+          <div className={`p-3 rounded-lg text-sm ${config.image_configured ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-800'}`}>图片服务：{config.image_configured ? '已配置' : '未配置 / 暂不可用（仍可手动上传）'}</div>
+          <div className="p-3 rounded-lg bg-gray-50 text-sm md:col-span-2">原件加密：{config.source_configured === true ? '已配置' : config.source_configured === false ? '未配置，导入将返回503' : '服务端未返回配置状态，以导入API真实结果为准'}</div>
+          {([['text_base_url', '文本API地址'], ['text_model', '文本模型'], ['image_base_url', '图片API地址'], ['image_model', '图片模型']] as const).map(([key, label]) => <label key={key} className="space-y-2"><span className="text-sm font-medium">{label}</span><Input value={config[key] || ''} disabled={configBusy} onChange={e => updateConfig(key, e.target.value)} placeholder={key.endsWith('url') ? 'https://…（不含密钥）' : '填入服务支持的模型名称'} /></label>)}
+        </div>
+        <div className="border-t pt-4 space-y-3"><h3 className="font-medium">每周建议发布时间（Asia/Shanghai 北京时间）</h3><p className="text-sm text-secondary">初始为每周一、三、五09:00，可调整；此设置不是自动审核或自动创作开关。每篇文章需在详情页人工审核并明确排期。</p>
+          <div className="flex flex-wrap gap-4">{['一', '二', '三', '四', '五', '六', '日'].map((day, index) => { const weekday = (index + 1) % 7; return <label key={day} className="flex gap-2 items-center text-sm"><input type="checkbox" disabled={configBusy} checked={config.schedule.weekdays.includes(weekday)} onChange={e => setConfig(old => old ? { ...old, schedule: { ...old.schedule, weekdays: (e.target.checked ? [...old.schedule.weekdays, weekday] : old.schedule.weekdays.filter(d => d !== weekday)).sort((a, b) => a - b) } } : old)} />周{day}</label>; })}</div>
+          <label className="flex items-center gap-3 text-sm">发布时间<Input type="time" value={config.schedule.time} disabled={configBusy} onChange={e => setConfig(old => old ? { ...old, schedule: { ...old.schedule, time: e.target.value } } : old)} className="w-40" /></label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={config.schedule.enabled} disabled={configBusy} onChange={e => setConfig(old => old ? { ...old, schedule: { ...old.schedule, enabled: e.target.checked } } : old)} />启用排期发布调度（只发布已有有效审核和排期的稿件）</label>
+        </div><Button type="submit" disabled={configBusy}>{configBusy ? '保存中…' : '保存非密钥配置'}</Button>
+      </form>}
+    </CardContent></Card>
+  </div>;
+}

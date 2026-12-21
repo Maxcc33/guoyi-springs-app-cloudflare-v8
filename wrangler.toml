@@ -10,6 +10,14 @@ binding = "R2"
 bucket_name = "guoyi-media"
 
 # 环境变量（在 Cloudflare Pages 控制台中设置，此处为说明）
-# ADMIN_PASSWORD_HASH  - 管理员密码的 SHA-256 哈希（初始密码 admin123 的哈希见部署文档）
 # ADMIN_JWT_SECRET     - JWT 签名密钥（任意随机字符串，建议 32 位以上）
 # R2_PUBLIC_URL        - R2 存储桶的公开访问 URL（格式：https://pub-xxx.r2.dev）
+# CONTENT_SOURCE_ENCRYPTION_KEY - 原始 DOCX 的永久 AES-GCM 加密密钥（32字节hex或base64）
+# AI_TEXT_API_KEY      - 文章整理服务密钥，仅在 Pages 服务端设置
+# AI_TEXT_BASE_URL     - OpenAI-compatible API 的 HTTPS base URL（通常以 /v1 结尾）
+# AI_TEXT_MODEL        - 服务商实际提供的文章整理模型 ID
+# AI_IMAGE_API_KEY     - 独立的图片生成服务密钥，仅在 Pages 服务端设置
+# AI_IMAGE_BASE_URL    - 图片服务的 HTTPS base URL
+# AI_IMAGE_MODEL       - 服务商实际提供的图片模型 ID
+# ADMIN_LEGACY_BOOTSTRAP_HASH - 可选，仅用于特定历史初始化账号迁移，见 docs/ADMIN_AUTH_MIGRATION.md
+# 绝不将上述密钥写进 [vars]、前端 VITE_* 或 GitHub。详细部署见 docs/AI_CONTENT_DEPLOYMENT.md。
