@@ -7,7 +7,7 @@ type Node = Record<string, unknown>;
 export interface ParsedDocx {
   raw_text: string;
   blocks: (
-    | { type: "paragraph"; text: string }
+    | { type: "paragraph"; text: string; style?: string }
     | { type: "table"; rows: string[][] }
   )[];
   tables: string[][][];
@@ -85,8 +85,16 @@ export function parseDocx(bytes: Uint8Array, filename: string): ParsedDocx {
   ];
   for (const block of children(body, "w:body")) {
     if ("w:p" in block) {
-      const text = textFrom(children(block, "w:p")).trim();
-      if (text) blocks.push({ type: "paragraph", text });
+      const nodes = children(block, "w:p");
+      const text = textFrom(nodes).trim();
+      const properties = nodes.find((n) => "w:pPr" in n);
+      const styleNode = properties && children(properties, "w:pPr")
+        .find((n) => "w:pStyle" in n);
+      const style = (styleNode?.[":@"] as Node | undefined)?.["@_w:val"];
+      if (text) blocks.push({
+        type: "paragraph", text,
+        ...(typeof style === "string" ? { style } : {}),
+      });
     } else if ("w:tbl" in block) {
       const rows = children(block, "w:tbl")
         .filter((n) => "w:tr" in n)
@@ -127,12 +135,21 @@ export function parseDocx(bytes: Uint8Array, filename: string): ParsedDocx {
     warnings: [...new Set([...warnings, ...extracted.warnings])],
   };
 }
-// Only explicit labels are treated as metadata. Unknown claims stay unconfirmed.
+// Normalize labels only; article text and unconfirmed claims stay unchanged.
+function normalizedDocxLabel(label: string): string {
+  return label.normalize("NFKC").trim()
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/[*_`]/g, "")
+    .replace(/^(?:\d+[.、)]|[一二三四五六七八九十]+[、.)])\s*/u, "")
+    .replace(/[：:]$/, "")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+}
 export function extractDocxFields(
   blocks: ParsedDocx["blocks"],
   filename: string,
 ) {
-  const labels: Record<string, string> = {
+  const labels = new Map(Object.entries({
     标题: "title_zh",
     中文标题: "title_zh",
     文章标题: "title_zh",
@@ -142,6 +159,9 @@ export function extractDocxFields(
     分类: "category_zh",
     文章分类: "category_zh",
     中文分类: "category_zh",
+    所属分类: "category_zh",
+    所属类别: "category_zh",
+    文章类别: "category_zh",
     摘要: "summary_zh",
     文章摘要: "summary_zh",
     中文摘要: "summary_zh",
@@ -163,78 +183,109 @@ export function extractDocxFields(
     配图提示词: "image_prompt",
     配图建议: "image_suggestions",
     图片建议: "image_suggestions",
+    适合配图建议: "image_suggestions",
+    文章配图建议: "image_suggestions",
     内链建议: "internal_links",
     内部链接: "internal_links",
-  };
+    内部链接建议: "internal_links",
+    文章内链建议: "internal_links",
+  }).map(([label, field]) => [normalizedDocxLabel(label), field]));
+  const sourceOnlyLabels = new Set([
+    "参考资料", "参考文献", "参考来源", "references",
+    "计划说明", "运营说明", "运营计划", "文章运营建议",
+  ]);
+  const scalarFields = new Set([
+    "title_zh", "title_en", "category_zh", "keywords",
+    "seo_title", "seo_description",
+  ]);
+  const tableFields = new Set([
+    "content_zh", "content_en", "image_suggestions", "internal_links",
+  ]);
   const fields: Record<string, string> = {},
     warnings: string[] = [],
     unlabelled: string[] = [];
   let current = "",
     explicitBody = false,
+    bodySeen = false,
     titleCount = 0;
-  const read = (line: string) => {
-    const m = line.match(/^\s*([^：:]{1,30})\s*[：:]\s*(.*)$/s);
-    const field = m ? labels[m[1].trim().toLowerCase()] : undefined;
+  const append = (field: string, text: string) => {
+    if (text) fields[field] = [fields[field], text].filter(Boolean).join("\n\n");
+  };
+  const begin = (field: string, value: string) => {
+    if (current === "__extra_article") return;
+    if (field === "title_zh" && ++titleCount > 1) {
+      warnings.push(
+        "检测到多个文章标题，单次导入仅建立第一篇工作稿；其余文章保留原文，请拆分文件后导入。",
+      );
+      current = "__extra_article";
+      return;
+    }
+    current = field;
+    if (field === "content_zh") explicitBody = true;
+    if (field.startsWith("content_")) bodySeen = true;
+    append(field, value);
+  };
+  const read = (line: string, style?: string, continuation = false) => {
+    if (current === "__extra_article") return;
+    const heading = line.trim().replace(/^#{1,6}\s+/, "")
+      .replace(/\s+#+$/, "").replace(/^\*\*(.*)\*\*$/s, "$1");
+    const m = heading.match(/^([^：:]{1,60})[：:]\s*(.*)$/s);
+    const label = normalizedDocxLabel(m ? m[1] : heading);
+    const field = labels.get(label);
     if (field) {
-      if (field === "title_zh" && ++titleCount > 1) {
-        warnings.push(
-          "检测到多个文章标题，单次导入仅建立第一篇工作稿；其余文章保留原文，请拆分文件后导入。",
-        );
-        current = "__extra_article";
-        return;
-      }
-      if (current === "__extra_article") return;
-      current = field;
-      if (field.startsWith("content_")) explicitBody = true;
-      fields[field] = [fields[field], m![2].trim()]
-        .filter(Boolean)
-        .join("\n\n");
-    } else if (current === "__extra_article") return;
-    else if (
-      current &&
-      ![
-        "category_zh",
-        "title_zh",
-        "title_en",
-        "keywords",
-        "image_suggestions",
-        "internal_links",
-      ].includes(current)
-    )
-      fields[current] = [fields[current], line].filter(Boolean).join("\n\n");
-    else unlabelled.push(line);
+      // A closing bold marker can follow the colon: **所属分类：** 技术文章.
+      let value = m ? m[2].trim() : "";
+      if (m && m[1].trim().startsWith("**") && !m[1].trim().endsWith("**"))
+        value = value.replace(/^\*\*\s*/, "");
+      begin(field, value);
+    } else if (sourceOnlyLabels.has(label)) {
+      current = "__source_only";
+    } else if (current === "__source_only") {
+      // Retained in raw_text; never manufacture a field for operational notes.
+      return;
+    } else if (
+      /^(?:title|标题)$/i.test((style || "").replace(/[\s_-]/g, "")) ||
+      (!bodySeen && !fields.title_zh && !unlabelled.length && (
+        /^(?:heading1|标题1)$/i.test((style || "").replace(/[\s_-]/g, "")) ||
+        /^#\s+\S/.test(line.trim())
+      ))
+    ) {
+      // Title is an article marker; Heading1 inside the body is only a subheading.
+      begin("title_zh", heading);
+    } else if (current && (!scalarFields.has(current) || !fields[current] || continuation)) {
+      append(current, line);
+    } else {
+      unlabelled.push(line);
+      if (unlabelled.length > 1 || fields.title_zh) bodySeen = true;
+    }
   };
   for (const block of blocks) {
-    if (block.type === "paragraph")
-      for (const line of block.text.split("\n").filter(Boolean)) read(line);
-    else {
-      const metadata = block.rows.every(
+    if (block.type === "paragraph") {
+      const lines = block.text.split("\n").filter((line) => line.trim());
+      lines.forEach((line, index) => read(line, index === 0 ? block.style : undefined, index > 0));
+    } else {
+      if (current === "__extra_article" || current === "__source_only") continue;
+      // Fully labelled tables may follow the body; advice tables belong to their section.
+      const metadata = !["image_suggestions", "internal_links"].includes(current) && block.rows.length > 0 && block.rows.every(
         (row) =>
           row.length === 2 &&
-          labels[
-            row[0]
-              .trim()
-              .replace(/[：:]$/, "")
-              .toLowerCase()
-          ],
+          labels.has(normalizedDocxLabel(row[0])),
       );
-      if (metadata)
+      if (metadata) {
+        const previous = current;
         for (const row of block.rows)
           read(`${row[0].replace(/[：:]$/, "")}：${row[1]}`);
-      else if (current.startsWith("content_"))
-        fields[current] = [
-          fields[current],
-          block.rows.map((row) => row.join("\t")).join("\n"),
-        ]
-          .filter(Boolean)
-          .join("\n\n");
-      else if (!current)
+        if (previous.startsWith("content_") && current !== "__extra_article")
+          current = previous;
+      } else if (tableFields.has(current))
+        append(current, block.rows.map((row) => row.join("\t")).join("\n"));
+      else
         unlabelled.push(block.rows.map((row) => row.join("\t")).join("\n"));
     }
   }
   if (!fields.title_zh) {
     fields.title_zh = (
-      unlabelled.shift() || filename.replace(/\.docx$/i, "")
+      unlabelled.shift() || filename.replace(/\.(?:md\.)?docx$/i, "")
     ).slice(0, 200);
     warnings.push("未识别明确标题标识，采用首段或文件名，请核对。");
   }
