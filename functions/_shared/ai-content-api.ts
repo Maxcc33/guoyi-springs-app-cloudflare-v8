@@ -12,6 +12,10 @@ import {
   normalizeEdits,
   utcSchedule,
   sanitizeError,
+  CATEGORIES,
+  missingEnglish,
+  assertEnglish,
+  paragraphsJSON,
 } from "./ai-content";
 import {
   parseDocx,
@@ -27,6 +31,7 @@ import {
   configuredService,
   generateText,
   generateImage,
+  generateTranslation,
   publicHTTPS,
 } from "./ai-content-ai";
 import { publishSchedule } from "./ai-content-publisher";
@@ -57,8 +62,23 @@ async function edit(
 ) {
   assertVersion(row, body.version);
   assertEditable(row);
-  const edits = normalizeEdits(body),
-    keys = Object.keys(edits);
+  const edits = normalizeEdits(body);
+  for (const [zh, en] of [
+    ["title_zh", "title_en"], ["summary_zh", "summary_en"], ["content_zh", "content_en"],
+  ] as const) {
+    const same = (a: string, b: string) => zh === "content_zh"
+      ? paragraphsJSON(a) === paragraphsJSON(b)
+      : a.trim() === b.trim();
+    // Full-form submissions containing the old English are not an active new
+    // translation. Explicitly changed English is retained for human review.
+    if (zh in edits && !same(edits[zh], row[zh]) &&
+        (!(en in edits) || same(edits[en], row[en]))) edits[en] = "";
+  }
+  if ("content_zh" in edits && paragraphsJSON(edits.content_zh) !== paragraphsJSON(row.content_zh) &&
+      !(edits.summary_zh ?? row.summary_zh).trim() &&
+      (!("summary_en" in edits) || edits.summary_en.trim() === row.summary_en.trim()))
+    edits.summary_en = "";
+  const keys = Object.keys(edits);
   if (!keys.length) throw new ContentError("没有可编辑字段");
   const token = crypto.randomUUID(),
     time = nowUTC();
@@ -287,31 +307,41 @@ async function schedule(
 async function aiTask(
   env: AIContentEnv,
   row: ContentRow,
-  type: "process" | "image",
+  type: "process" | "image" | "translate",
   body: Record<string, unknown>,
   admin: Admin,
 ) {
   assertEditable(row);
   if (row.status === "processing")
     throw new ContentError("已有 AI 任务运行，请等待或编辑使其失效", 409);
+  if (type === "translate" && body.mode !== undefined && body.mode !== "all" && body.mode !== "missing")
+    throw new ContentError("翻译 mode 仅允许 all 或 missing");
+  if (type === "translate" && (!row.title_zh.trim() || !row.content_zh.trim()))
+    throw new ContentError("翻译需要非空中文标题与正文");
+  const mode = body.mode === "missing" ? "missing" : "all";
+  const needed = missingEnglish(row);
+  if (type === "translate" && mode === "missing" && !needed.length)
+    return { success: true, task_id: null, version: row.version, status: row.status, operationToken: row.operation_token };
   const config = await readConfig(env),
     token = crypto.randomUUID();
-  const source = row.source_id
+  const source = type === "process" && row.source_id
     ? await env.DB.prepare(
         "SELECT raw_text,parsed_json FROM content_sources WHERE id=?",
       )
         .bind(row.source_id)
         .first()
     : null;
-  const facts = await env.DB.prepare(
+  const facts = type === "process" ? await env.DB.prepare(
     "SELECT id,statement FROM ai_facts WHERE confirmed=1 ORDER BY id",
-  ).all();
+  ).all() : { results: [] };
   const prompt =
     typeof body.prompt === "string" ? body.prompt.trim() : row.image_prompt;
   const input =
     type === "image"
       ? { prompt, content_id: row.id, version: row.version }
-      : { source, content: row, facts: facts.results };
+      : type === "translate"
+        ? { title_zh: row.title_zh, summary_zh: row.summary_zh, content_zh: row.content_zh, content_id: row.id, version: row.version, mode }
+        : { source, content: row, facts: facts.results };
   const model = type === "image" ? config.image_model : config.text_model;
   const task = await env.DB.prepare(
     "INSERT INTO ai_tasks(content_id,type,status,model,version,input_snapshot) VALUES(?,?,'running',?,?,?)",
@@ -328,8 +358,8 @@ async function aiTask(
       throw new ContentError("未配置图片 R2_PUBLIC_URL", 503);
     const r = await env.DB.batch([
       env.DB.prepare(
-        "UPDATE ai_contents SET status='processing',reviewed_version=NULL,reviewed_by=NULL,reviewed_at=NULL,scheduled_at=NULL,operation_token=?,updated_at=? WHERE id=? AND version=? AND NOT EXISTS(SELECT 1 FROM news n WHERE n.ai_content_id=ai_contents.id AND n.published=1) AND status NOT IN ('published','archived','processing')",
-      ).bind(token, nowUTC(), row.id, row.version),
+        "UPDATE ai_contents SET status='processing',reviewed_version=NULL,reviewed_by=NULL,reviewed_at=NULL,scheduled_at=NULL,operation_token=?,updated_at=? WHERE id=? AND version=? AND operation_token IS ? AND NOT EXISTS(SELECT 1 FROM news n WHERE n.ai_content_id=ai_contents.id AND n.published=1) AND status NOT IN ('published','archived','processing')",
+      ).bind(token, nowUTC(), row.id, row.version, row.operation_token),
       env.DB.prepare(cancelSQL).bind(row.id, row.id, token),
     ]);
     if (!changed(r[0]))
@@ -346,6 +376,15 @@ async function aiTask(
       );
       output = result.raw;
       fields = result.fields;
+    } else if (type === "translate") {
+      const result = await generateTranslation(env, config, {
+        title_zh: row.title_zh, summary_zh: row.summary_zh, content_zh: row.content_zh,
+      });
+      output = result.raw;
+      fields = mode === "missing"
+        ? Object.fromEntries(needed.map((field) => [field, result.fields[field]]))
+        : result.fields;
+      if (CATEGORIES[row.category_zh]) fields.category_en = CATEGORIES[row.category_zh];
     } else {
       const result = await generateImage(env, config, prompt),
         ext =
@@ -401,7 +440,7 @@ async function aiTask(
       if (imageInfo) await env.R2.delete(imageInfo.key);
       throw new ContentError("任务输出已过期，未覆盖新版本", 409);
     }
-    return { success: true, task_id: taskId };
+    return { success: true, task_id: taskId, version: row.version + 1, status: "draft", operationToken: token };
   } catch (error) {
     const message = sanitizeError(error, env);
     await env.DB.batch([
@@ -456,8 +495,10 @@ async function action(
     await archive(env, row, body.version);
     return { success: true };
   }
-  if (name === "process" || name === "image")
-    return aiTask(env, row, name, body, admin);
+  if (name === "process" || name === "image" || name === "translate") {
+    const { operationToken: _, ...result } = await aiTask(env, row, name, body, admin);
+    return result;
+  }
   if (name === "attach_image") {
     assertEditable(row);
     if (typeof body.url !== "string")
@@ -502,6 +543,16 @@ async function action(
     assertCategory(row);
     if (!row.title_zh.trim() || !row.content_zh.trim())
       throw new ContentError("标题与正文不能为空");
+    let translationTaskId: number | null = null;
+    if (name === "submit_review" && missingEnglish(row).length) {
+      const translated = await aiTask(env, row, "translate", { mode: "missing" }, admin);
+      translationTaskId = translated.task_id;
+      const fresh = await getContent(env, row.id);
+      if (fresh.version !== translated.version || fresh.operation_token !== translated.operationToken || fresh.status !== "draft")
+        throw new ContentError("翻译后内容已变化，请刷新并重新提交审核", 409);
+      row = fresh;
+    }
+    if (name !== "reject") assertEnglish(row);
     if (name === "approve" && body.acknowledge_warnings !== true)
       throw new ContentError(
         "审核必须确认 warnings（acknowledge_warnings:true）",
@@ -519,7 +570,7 @@ async function action(
       time = nowUTC();
     const statements = [
       env.DB.prepare(
-        "UPDATE ai_contents SET status=?,reviewed_version=?,reviewed_by=?,reviewed_at=?,operation_token=?,updated_at=? WHERE id=? AND version=? AND status=? AND NOT EXISTS(SELECT 1 FROM news n WHERE n.ai_content_id=ai_contents.id AND n.published=1)",
+        "UPDATE ai_contents SET status=?,reviewed_version=?,reviewed_by=?,reviewed_at=?,operation_token=?,updated_at=? WHERE id=? AND version=? AND status=? AND operation_token IS ? AND NOT EXISTS(SELECT 1 FROM news n WHERE n.ai_content_id=ai_contents.id AND n.published=1)",
       ).bind(
         status,
         name === "approve" ? row.version : null,
@@ -530,6 +581,7 @@ async function action(
         row.id,
         row.version,
         row.status,
+        row.operation_token,
       ),
     ];
     if (name !== "submit_review")
@@ -540,7 +592,7 @@ async function action(
       );
     const result = await env.DB.batch(statements);
     if (!changed(result[0])) throw new ContentError("审核版本变化", 409);
-    return { success: true };
+    return { success: true, version: row.version, status, ...(translationTaskId === null ? {} : { task_id: translationTaskId, translated: true }) };
   }
   if (name === "schedule" || name === "publish_now") {
     const id = await schedule(
@@ -593,17 +645,22 @@ async function action(
       return { success: true, schedule_id: id };
     }
     const last = await env.DB.prepare(
-      "SELECT type FROM ai_tasks WHERE content_id=? ORDER BY id DESC LIMIT 1",
+      "SELECT type,input_snapshot FROM ai_tasks WHERE content_id=? ORDER BY id DESC LIMIT 1",
     )
       .bind(row.id)
-      .first<{ type: string }>();
-    return aiTask(
+      .first<{ type: string; input_snapshot: string }>();
+    let retryMode = "all";
+    if (last?.type === "translate") {
+      try { retryMode = JSON.parse(last.input_snapshot).mode === "missing" ? "missing" : "all"; } catch {}
+    }
+    const { operationToken: _, ...result } = await aiTask(
       env,
       row,
-      last?.type === "image" ? "image" : "process",
-      body,
+      last?.type === "translate" ? "translate" : last?.type === "image" ? "image" : "process",
+      last?.type === "translate" ? { ...body, mode: retryMode } : body,
       admin,
     );
+    return result;
   }
   throw new ContentError("未知 action");
 }

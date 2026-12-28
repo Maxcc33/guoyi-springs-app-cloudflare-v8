@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import ImageUpload from '@/components/admin/ImageUpload';
-import { aiContentApi, AIAction, AIDetail, AIContent, AIConfig, AI_STATUSES, AI_CATEGORIES, AIStatus, plainBody, stringList, beijingTime, beijingInputToUTC, nextWeekSuggestions, errorMessage } from '@/lib/aiContentApi';
+import { aiContentApi, AIAction, AIDetail, AIContent, AIConfig, AI_STATUSES, AI_CATEGORIES, AIStatus, plainBody, stringList, missingEnglishFields, beijingTime, beijingInputToUTC, nextWeekSuggestions, errorMessage } from '@/lib/aiContentApi';
 
 type EditForm = {
   title_zh: string; title_en: string; category_zh: string; category_en: string;
@@ -25,7 +25,7 @@ const showJSON = (value: unknown) => {
   if (typeof value === 'string') { try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; } }
   return JSON.stringify(value, null, 2) || '—';
 };
-const actionNames: Record<AIAction, string> = { process: 'AI整理文章', image: '生成图片', attach_image: '设置封面', submit_review: '提交审核', approve: '审核通过', reject: '退回修改', schedule: '确认排期', cancel_schedule: '取消排期', retry: '手动重试', publish_now: '立即发布', archive: '归档', withdraw: '撤回修改' };
+const actionNames: Record<AIAction, string> = { process: 'AI整理文章', translate: '一键翻译英文', image: '生成图片', attach_image: '设置封面', submit_review: '提交审核', approve: '审核通过', reject: '退回修改', schedule: '确认排期', cancel_schedule: '取消排期', retry: '手动重试', publish_now: '立即发布', archive: '归档', withdraw: '撤回修改' };
 
 export default function AIContentEdit() {
   const { id } = useParams<{ id: string }>();
@@ -120,14 +120,16 @@ export default function AIContentEdit() {
       publish_now: '确认立即发布此已审核版本到官网？', archive: '确认归档此素材？原始文件及历史记录会保留；已发布稿需先撤回。',
       withdraw: '确认撤回此已发布文章并进入修改流程？文章会从.com与.cn两站暂时下架，修改后必须重新人工审核才能发布。已发布新闻ID与历史记录由服务端保留。',
       process: 'AI整理可能改写当前工作稿并使已有审核失效，确定继续？',
+      translate: '确认根据已保存的中文标题、摘要和正文重新翻译英文？\n当前英文标题、摘要和正文将被替换，中文、SEO和图片不会改写。原审核与排期将失效，翻译后必须重新人工审核。',
       retry: '确认手工重试失败任务？服务未配置时仍将失败，不会绕过人工审核。',
       attach_image: '确认将此图片设为封面？原审核和排期将失效，需要重新审核。',
     };
     if (confirmation[action] && !window.confirm(confirmation[action])) return;
     lock.current = true; setBusy(actionNames[action]); setError(''); setMessage('');
     try {
-      await aiContentApi.action(contentID, action, content.version, extra);
-      setMessage(`${actionNames[action]}请求成功，以下状态与记录以服务器返回为准。${['process', 'image', 'attach_image'].includes(action) ? '封面或正文变更后必须重新审核。' : ''}`);
+      const result = await aiContentApi.action(contentID, action, content.version, extra);
+      const reviewMessage = result.translated ? '缺失英文已由服务端自动补齐；请核对最新版本的中英文内容后再审核通过。' : '请核对当前版本的中英文内容后再审核通过。';
+      setMessage(`${actionNames[action]}请求成功，以下状态与记录以服务器返回为准。${['process', 'translate', 'image', 'attach_image'].includes(action) ? '中英文内容或封面变更后必须重新审核。' : action === 'submit_review' ? reviewMessage : ''}`);
       setNote(''); await load();
     } catch (err) {
       const actionError = `${errorMessage(err)}；请求未确认成功，请查看当前状态与任务记录后重试。`;
@@ -154,7 +156,8 @@ export default function AIContentEdit() {
 
   const warnings = stringList(content?.warnings);
   const actionDisabled = disabled || dirty;
-  const approved = content?.status === 'approved' && content.reviewed_version === content.version && !!content.reviewed_by;
+  const englishMissing = form ? missingEnglishFields(form) : [];
+  const approved = content?.status === 'approved' && content.reviewed_version === content.version && !!content.reviewed_by && missingEnglishFields(content).length === 0;
   const canEdit = !!content && !['published', 'archived', 'processing'].includes(content.status);
 
   return <div className="p-8 max-w-7xl space-y-6">
@@ -173,19 +176,21 @@ export default function AIContentEdit() {
       <form className="space-y-6" onSubmit={e => { e.preventDefault(); void save(); }}>
         <fieldset disabled={disabled || !canEdit} className="space-y-6 min-w-0">
           <Card className="border-none shadow-sm"><CardHeader><CardTitle>中英文标题、摘要及SEO</CardTitle></CardHeader><CardContent className="space-y-4">
-            <div className="grid md:grid-cols-2 gap-4">{([['title_zh', '中文标题'], ['title_en', '英文标题']] as const).map(([key, label]) => <label key={key} className="space-y-2"><span className="text-sm font-medium">{label}</span><Input value={form[key]} onChange={e => setField(key, e.target.value)} /></label>)}</div>
+            <p className="text-sm text-secondary">AI整理会生成完整中英文；提交审核时自动补齐缺失英文，也可单独一键翻译或人工填写。修改中文而未同步修改对应英文时，保存后旧英文会失效。英文与中文共用同一篇新闻，审核发布后自动供官网英文版读取。</p>
+            <p role="status" className={`text-sm ${englishMissing.length ? 'text-amber-800' : 'text-green-700'}`}>{englishMissing.length ? `待补齐：${englishMissing.join('、')}。先保存中文；提交审核时将自动翻译，AI未配置时请人工填写英文。` : '英文标题、摘要和正文已填写；仍须人工核对翻译准确性。'}</p>
+            <div className="grid md:grid-cols-2 gap-4">{([['title_zh', '中文标题'], ['title_en', '英文标题']] as const).map(([key, label]) => <label key={key} className="space-y-2"><span className="text-sm font-medium">{label}</span><Input aria-label={label} value={form[key]} onChange={e => setField(key, e.target.value)} /></label>)}</div>
             <label className="block space-y-2"><span className="text-sm font-medium">固定文章分类</span><select className="block w-full md:w-80 h-10 px-3 rounded-md border border-input bg-background text-sm" value={form.category_zh} onChange={e => { const cat = AI_CATEGORIES.find(c => c.zh === e.target.value); if (cat) { setForm(old => old ? { ...old, category_zh: cat.zh, category_en: cat.en } : old); setAcknowledged(false); } }}>{!AI_CATEGORIES.some(cat => cat.zh === form.category_zh) && <option value={form.category_zh}>请选择有效分类（当前：{form.category_zh}）</option>}{AI_CATEGORIES.map(cat => <option value={cat.zh} key={cat.zh}>{cat.zh} / {cat.en}</option>)}</select></label>
-            <div className="grid md:grid-cols-2 gap-4">{([['summary_zh', '中文摘要'], ['summary_en', '英文摘要']] as const).map(([key, label]) => <label key={key} className="space-y-2"><span className="text-sm font-medium">{label}</span><Textarea value={form[key]} rows={3} onChange={e => setField(key, e.target.value)} /></label>)}</div>
+            <div className="grid md:grid-cols-2 gap-4">{([['summary_zh', '中文摘要'], ['summary_en', '英文摘要']] as const).map(([key, label]) => <label key={key} className="space-y-2"><span className="text-sm font-medium">{label}</span><Textarea aria-label={label} value={form[key]} rows={3} onChange={e => setField(key, e.target.value)} /></label>)}</div>
             <div className="grid md:grid-cols-2 gap-4"><label className="space-y-2"><span className="text-sm font-medium">SEO标题</span><Input value={form.seo_title} onChange={e => setField('seo_title', e.target.value)} /></label><label className="space-y-2"><span className="text-sm font-medium">SEO关键词（逗号分隔）</span><Input value={form.keywords} onChange={e => setField('keywords', e.target.value)} /></label></div>
             <label className="block space-y-2"><span className="text-sm font-medium">SEO描述</span><Textarea value={form.seo_description} rows={2} onChange={e => setField('seo_description', e.target.value)} /></label>
           </CardContent></Card>
-          <Card className="border-none shadow-sm"><CardHeader><CardTitle>文章正文</CardTitle><p className="text-sm text-secondary">纯文本编辑，用空行分隔段落。保存正文编辑必须重新审核。</p></CardHeader><CardContent className="space-y-4">{([['content_zh', '中文正文'], ['content_en', '英文正文']] as const).map(([key, label]) => <label key={key} className="block space-y-2"><span className="text-sm font-medium">{label}</span><Textarea value={form[key]} rows={12} className="font-mono text-sm" onChange={e => setField(key, e.target.value)} /></label>)}</CardContent></Card>
+          <Card className="border-none shadow-sm"><CardHeader><CardTitle>文章正文</CardTitle><p className="text-sm text-secondary">纯文本编辑，用空行分隔段落。保存正文编辑必须重新审核。</p></CardHeader><CardContent className="space-y-4">{([['content_zh', '中文正文'], ['content_en', '英文正文']] as const).map(([key, label]) => <label key={key} className="block space-y-2"><span className="text-sm font-medium">{label}</span><Textarea aria-label={label} value={form[key]} rows={12} className="font-mono text-sm" onChange={e => setField(key, e.target.value)} /></label>)}</CardContent></Card>
           <Card className="border-none shadow-sm"><CardHeader><CardTitle>封面与图片Prompt</CardTitle><p className="text-sm text-secondary">手动上传复用原图片接口；封面修改后需保存并重新审核。</p></CardHeader><CardContent className="space-y-4"><ImageUpload value={form.image} onChange={url => setField('image', url)} label="文章封面" /><label className="block space-y-2"><span className="text-sm font-medium">图片生成Prompt</span><Textarea value={form.image_prompt} rows={4} onChange={e => setField('image_prompt', e.target.value)} placeholder="填写图片主题、风格、构图与禁止出现的元素" /></label>{content.image_suggestions && <details className="text-sm"><summary className="cursor-pointer">AI图片建议</summary><pre className="whitespace-pre-wrap break-words mt-2">{showJSON(content.image_suggestions)}</pre></details>}</CardContent></Card>
           <Button type="submit" disabled={disabled || !dirty || !canEdit} className="gap-2"><Save className="w-4 h-4" />{busy === '保存' ? '保存中…' : '保存内容（重新审核）'}</Button>
         </fieldset>
       </form>
       <Card className="border-none shadow-sm"><CardHeader><CardTitle>AI整理与图片库</CardTitle></CardHeader><CardContent className="space-y-4">
-        <div className="flex flex-wrap gap-3"><Button disabled={actionDisabled || !canEdit} onClick={() => void runAction('process')}>AI整理文章</Button><Button variant="outline" disabled={actionDisabled || !canEdit || !form.image_prompt.trim()} onClick={() => void runAction('image', { prompt: form.image_prompt.trim() })}>{detail.images.length ? '重新生成图片' : '生成图片'}</Button><p className="text-sm text-secondary self-center">先保存Prompt再生成；未配置服务不会假成功。</p></div>
+        <div className="flex flex-wrap gap-3"><Button disabled={actionDisabled || !canEdit} onClick={() => void runAction('process')}>AI整理文章</Button><Button variant="outline" disabled={actionDisabled || !canEdit || !form.title_zh.trim() || !form.content_zh.trim()} onClick={() => void runAction('translate')}>一键翻译英文</Button><Button variant="outline" disabled={actionDisabled || !canEdit || !form.image_prompt.trim()} onClick={() => void runAction('image', { prompt: form.image_prompt.trim() })}>{detail.images.length ? '重新生成图片' : '生成图片'}</Button><p className="text-sm text-secondary self-center">先保存内容或Prompt再调用AI；未配置服务不会假成功。</p></div>
         {detail.images.length === 0 ? <p className="text-sm text-secondary">图片库暂无记录，可生成或手动上传封面。</p> : <div className="grid grid-cols-2 md:grid-cols-4 gap-4">{detail.images.map(image => <div key={image.id} className="border rounded-lg p-3 space-y-2"><img src={image.url} alt={image.prompt || '图库图片'} className="h-32 w-full object-cover rounded" /><p className="text-xs text-secondary line-clamp-3">{image.prompt || '图片'} · {beijingTime(image.created_at)}</p><Button size="sm" variant="outline" disabled={actionDisabled || !canEdit || image.url === content.image} onClick={() => void runAction('attach_image', { url: image.url, ...((image.key || image.r2_key) ? { key: image.key || image.r2_key } : {}) })}>{image.url === content.image ? '当前封面' : '选择为封面'}</Button></div>)}</div>}
         {content.internal_links && <details className="text-sm"><summary className="cursor-pointer">建议内部链接</summary><pre className="whitespace-pre-wrap break-words mt-2">{showJSON(content.internal_links)}</pre></details>}
       </CardContent></Card>
@@ -199,6 +204,7 @@ export default function AIContentEdit() {
         <p className="text-sm text-secondary">仅当前版本审核有效的已审核素材可排期或立即发布。时间输入与展示固定为Asia/Shanghai，发送UTC ISO时间给服务端。</p>
         <p className={`text-sm ${scheduleConfig?.enabled ? 'text-green-700' : 'text-amber-800'}`}>{scheduleConfig ? scheduleConfig.enabled ? '定时调度已启用；已审核且到期的排期稿由Cron发布。' : '定时调度已关闭，Cron不会发布排期稿；请先在运营配置启用，或对已审核稿手动立即发布。' : '排期配置未能读取，无法确认Cron开关；请在运营中心检查。'}</p>
         {content.status === 'published' && <div className="rounded-lg bg-amber-50 p-4 space-y-3"><p className="text-sm text-amber-800">撤回修改会从.com与.cn两站暂时下架，修改后必须重新审核。不会直接销毁原始文件与发布记录。</p><Button variant="outline" disabled={actionDisabled} onClick={() => void runAction('withdraw')}>已发布 · 撤回修改</Button></div>}
+        {content.status === 'published' && content.news_id && <div className="flex flex-wrap gap-3"><Button asChild variant="outline"><a href={`/news/${content.news_id}?lang=zh`} target="_blank" rel="noopener noreferrer">查看中文版</a></Button><Button asChild variant="outline"><a href={`/news/${content.news_id}?lang=en`} target="_blank" rel="noopener noreferrer">查看英文版</a></Button></div>}
         {content.scheduled_at && <p className="font-medium">当前排期：{beijingTime(content.scheduled_at)}（北京时间）</p>}
         <div className="flex flex-wrap items-end gap-3"><label className="space-y-2"><span className="block text-sm">发布时间（北京时间）</span><Input type="datetime-local" value={scheduledAt} disabled={actionDisabled || !approved} onChange={e => setScheduledAt(e.target.value)} /></label><Button disabled={actionDisabled || !approved || !scheduledAt} onClick={schedule}>确认排期</Button><Button variant="outline" disabled={actionDisabled || !['scheduled', 'failed'].includes(content.status)} onClick={() => void runAction('cancel_schedule')}>取消排期</Button><Button disabled={actionDisabled || !approved} onClick={() => void runAction('publish_now')}>已审核 · 立即发布</Button></div>
         <div className="flex flex-wrap items-center gap-2"><span className="text-sm text-secondary">建议下一周（按已保存配置）：</span>{scheduleConfig ? nextWeekSuggestions(new Date(), scheduleConfig).map(value => <Button key={value} size="sm" variant="outline" disabled={actionDisabled || !approved} onClick={() => setScheduledAt(value)}>{`周${['日', '一', '二', '三', '四', '五', '六'][new Date(`${value.slice(0, 10)}T00:00:00Z`).getUTCDay()]}`} {value.replace('T', ' ')}</Button>) : <span className="text-sm text-secondary">请先成功读取配置</span>}</div>

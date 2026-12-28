@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, it, expect, describe } from 'vitest';
+import { beforeAll, afterAll, afterEach, it, expect, describe, vi } from 'vitest';
 import { chromium, Browser, expect as browserExpect } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { mkdirSync } from 'node:fs';
@@ -23,6 +23,7 @@ describe.skipIf(!enabled)('Admin browser acceptance with real handlers', () => {
     mkdirSync('artifacts/screenshots', { recursive: true });
   });
   afterAll(async () => { await browser?.close(); db?.close(); });
+  afterEach(() => vi.restoreAllMocks());
   it('operates the complete import-review-schedule-publish-withdraw flow through the UI', async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -60,10 +61,14 @@ describe.skipIf(!enabled)('Admin browser acceptance with real handlers', () => {
     // 没有配置外部AI时，真实API返回503，界面展示错误，不假装生成成功。
     await page.getByRole('button', { name: 'AI整理文章', exact: true }).click();
     await browserExpect(page.getByRole('alert').filter({ hasText: 'HTTP 503' })).toBeVisible();
+    await page.getByLabel('英文标题', { exact: true }).fill('Manually reviewed browser test title');
+    await page.getByLabel('英文摘要', { exact: true }).fill('A synthetic browser acceptance summary.');
+    await page.getByLabel('英文正文', { exact: true }).fill('Synthetic browser acceptance content.');
+    await page.getByRole('button', { name: '保存内容（重新审核）' }).click();
     await page.getByRole('button', { name: '提交审核', exact: true }).click();
     await page.getByRole('checkbox', { name: /我已人工核对当前版本/ }).check();
     await page.getByRole('button', { name: '审核通过', exact: true }).click();
-    await browserExpect(page.getByText('当前版本 v2 · 审核版本 2')).toBeVisible();
+    await browserExpect(page.getByText('当前版本 v3 · 审核版本 3')).toBeVisible();
     await page.getByLabel('发布时间（北京时间）', { exact: true }).fill('2030-01-01T09:00');
     await page.getByRole('button', { name: '确认排期', exact: true }).click();
     await browserExpect(page.getByText('当前排期：', { exact: false })).toBeVisible();
@@ -77,6 +82,7 @@ describe.skipIf(!enabled)('Admin browser acceptance with real handlers', () => {
     await page.getByRole('button', { name: '已发布 · 撤回修改', exact: true }).click();
     await browserExpect(page.getByLabel('中文标题', { exact: true })).toBeEnabled();
     await page.getByLabel('中文标题', { exact: true }).fill('撤回后人工重审标题');
+    await page.getByLabel('英文标题', { exact: true }).fill('Revised and manually reviewed browser test title');
     await page.getByRole('button', { name: '保存内容（重新审核）' }).click();
     await browserExpect(page.getByRole('button', { name: '已审核 · 立即发布', exact: true })).toBeDisabled();
     await page.getByRole('button', { name: '提交审核', exact: true }).click();
@@ -113,6 +119,110 @@ describe.skipIf(!enabled)('Admin browser acceptance with real handlers', () => {
     await page.getByRole('button', { name: '保存内容（重新审核）' }).click();
     await browserExpect(page.getByText('当前版本 v3 · 审核版本 无')).toBeVisible();
     expect(errors).toEqual([]);
+    await page.close();
+  }, 180000);
+  it('translates English, re-reviews revisions and renders the same published article on the English site', async () => {
+    env.AI_TEXT_API_KEY = 'synthetic-browser-ai-key-not-production';
+    env.AI_TEXT_MODEL = 'synthetic-browser-translation-model';
+    env.AI_TEXT_BASE_URL = 'https://ai.example.com/v1';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (!String(input).startsWith('https://ai.example.com/v1/')) throw new Error('Browser test must not call external services');
+      const request = JSON.parse(String(init?.body));
+      const revised = JSON.stringify(request.messages).includes('双语修订标题');
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        title_en: revised ? 'Revised bilingual synthetic article' : 'Bilingual synthetic article',
+        summary_en: 'A synthetic bilingual summary for software acceptance.',
+        content_en: 'Synthetic English first paragraph.\n\nSynthetic English second paragraph.',
+      }) } }] });
+    });
+    const lines = ['文章标题：双语浏览器合成标题', '所属分类：技术文章', '摘要：双语合成摘要。', '正文：', '双语测试第一段。', '双语测试第二段。'];
+    const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${lines.map(text => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`;
+    const form = new FormData();
+    form.append('file', new File([zipSync({ 'word/document.xml': strToU8(xml) })], '双语浏览器测试.docx'));
+    const response = await handleAIContent(new Request('https://guoyisprings.com/api/admin/ai-content/import', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form }), env);
+    expect(response.status).toBe(200);
+    const id = (await response.json()).id;
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('dialog', dialog => void dialog.accept());
+    await page.addInitScript(value => { localStorage.setItem('admin_token', value); }, token);
+    const routeAPI = async (target: typeof page) => {
+      await target.route('**/api/**', async route => {
+        const incoming = route.request();
+        const request = new Request(incoming.url(), { method: incoming.method(), headers: incoming.headers(), body: ['GET', 'HEAD'].includes(incoming.method()) ? undefined : incoming.postDataBuffer() || undefined });
+        const path = new URL(request.url).pathname;
+        let result: Response;
+        if (path.startsWith('/api/admin/ai-content')) result = await handleAIContent(request, env);
+        else if (path === '/api/cms/news') result = await news.onRequestGet({ env, request } as never);
+        else if (/^\/api\/cms\/news\/\d+$/.test(path)) result = await detail.onRequestGet({ env, request, params: { id: path.split('/').pop() } } as never);
+        else result = Response.json({ list: [] });
+        await route.fulfill({ status: result.status, headers: Object.fromEntries(result.headers), body: Buffer.from(await result.arrayBuffer()) });
+      });
+    };
+    await routeAPI(page);
+    await page.goto(`http://127.0.0.1:3000/admin/ai-content/${id}`);
+    await browserExpect(page.getByLabel('中文标题', { exact: true })).toHaveValue('双语浏览器合成标题');
+    await page.getByLabel('中文摘要', { exact: true }).fill('已保存的双语合成摘要。');
+    await browserExpect(page.getByRole('button', { name: '一键翻译英文', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: '保存内容（重新审核）' }).click();
+    await browserExpect(page.getByText('当前版本 v2 · 审核版本 无')).toBeVisible();
+    await page.getByRole('button', { name: '一键翻译英文', exact: true }).click();
+    await browserExpect(page.getByLabel('英文标题', { exact: true })).toHaveValue('Bilingual synthetic article');
+    await browserExpect(page.getByLabel('英文摘要', { exact: true })).toHaveValue('A synthetic bilingual summary for software acceptance.');
+    await browserExpect(page.getByLabel('英文正文', { exact: true })).toHaveValue('Synthetic English first paragraph.\n\nSynthetic English second paragraph.');
+    await browserExpect(page.getByLabel('中文摘要', { exact: true })).toHaveValue('已保存的双语合成摘要。');
+    await browserExpect(page.getByText('当前版本 v3 · 审核版本 无')).toBeVisible();
+    await page.getByLabel('中文标题', { exact: true }).fill('双语修订标题');
+    await page.getByRole('button', { name: '保存内容（重新审核）' }).click();
+    await browserExpect(page.getByText('当前版本 v4 · 审核版本 无')).toBeVisible();
+    await browserExpect(page.getByLabel('英文标题', { exact: true })).toHaveValue('');
+    await page.getByRole('button', { name: '提交审核', exact: true }).click();
+    await browserExpect(page.getByLabel('英文标题', { exact: true })).toHaveValue('Revised bilingual synthetic article');
+    await browserExpect(page.getByText('当前版本 v5 · 审核版本 无')).toBeVisible();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    await page.getByRole('checkbox', { name: /我已人工核对当前版本/ }).check();
+    await page.getByRole('button', { name: '审核通过', exact: true }).click();
+    await browserExpect(page.getByText('当前版本 v5 · 审核版本 5')).toBeVisible();
+    await page.getByRole('button', { name: '已审核 · 立即发布', exact: true }).click();
+    await browserExpect(page.getByRole('link', { name: '查看英文版', exact: true })).toBeVisible();
+    const published = db.sqlite.prepare('SELECT * FROM news WHERE ai_content_id=?').get(id)!;
+    expect(published.title_zh).toBe('双语修订标题');
+    expect(published.title_en).toBe('Revised bilingual synthetic article');
+    expect(JSON.parse(String(published.content_en))).toEqual(['Synthetic English first paragraph.', 'Synthetic English second paragraph.']);
+    expect(db.sqlite.prepare('SELECT COUNT(*) AS count FROM news WHERE ai_content_id=?').get(id)?.count).toBe(1);
+    await page.screenshot({ path: 'artifacts/screenshots/ai-content-translation.png', fullPage: false });
+
+    const publicPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    publicPage.on('pageerror', error => errors.push(error.message));
+    await routeAPI(publicPage);
+    await publicPage.goto(`http://127.0.0.1:3000/news/${published.id}?lang=en`);
+    await browserExpect(publicPage.getByRole('heading', { name: 'Revised bilingual synthetic article', exact: true })).toBeVisible();
+    await browserExpect(publicPage.getByText('A synthetic bilingual summary for software acceptance.', { exact: true })).toBeVisible();
+    await browserExpect(publicPage.locator('article')).toContainText('Synthetic English first paragraph.');
+    await browserExpect(publicPage.locator('article')).not.toContainText('双语测试第一段');
+    await browserExpect(publicPage).toHaveTitle('Revised bilingual synthetic article | Guoyi Springs');
+    expect(await publicPage.locator('html').getAttribute('lang')).toBe('en');
+    expect(await publicPage.locator('meta[name="description"]').getAttribute('content')).toBe('A synthetic bilingual summary for software acceptance.');
+    expect(JSON.parse(await publicPage.locator('script[data-ai-article-meta]').textContent() || '{}').inLanguage).toBe('en');
+    await publicPage.screenshot({ path: 'artifacts/screenshots/news-english-translation.png', fullPage: false });
+    await publicPage.reload();
+    await browserExpect(publicPage.getByRole('heading', { name: 'Revised bilingual synthetic article', exact: true })).toBeVisible();
+    await publicPage.getByRole('link', { name: 'Back to News', exact: true }).first().click();
+    await browserExpect(publicPage.getByRole('heading', { name: 'Revised bilingual synthetic article', exact: true })).toBeVisible();
+    await publicPage.reload();
+    await browserExpect(publicPage.getByRole('heading', { name: 'Revised bilingual synthetic article', exact: true })).toBeVisible();
+    await publicPage.getByRole('button', { name: 'EN', exact: true }).click();
+    await browserExpect(publicPage.getByRole('heading', { name: '双语修订标题', exact: true })).toBeVisible();
+    await publicPage.reload();
+    await browserExpect(publicPage.getByRole('heading', { name: '双语修订标题', exact: true })).toBeVisible();
+    await publicPage.goto(`http://127.0.0.1:3000/news/${published.id}?lang=en`);
+    await browserExpect(publicPage.getByRole('heading', { name: 'Revised bilingual synthetic article', exact: true })).toBeVisible();
+    await publicPage.getByRole('button', { name: 'EN', exact: true }).click();
+    await publicPage.reload();
+    await browserExpect(publicPage.getByRole('heading', { name: '双语修订标题', exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+    await publicPage.close();
     await page.close();
   }, 180000);
 });

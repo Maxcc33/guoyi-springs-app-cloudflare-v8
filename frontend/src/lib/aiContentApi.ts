@@ -52,9 +52,10 @@ export interface AIConfig {
   schedule: { weekdays: number[]; time: string; timezone: string; enabled: boolean };
 }
 export interface AIImportResult { success: boolean; duplicate?: boolean; id?: number; filename: string; warnings?: string | string[]; error?: string }
-export type AIAction = 'process' | 'image' | 'attach_image' | 'submit_review' | 'approve' | 'reject' |
+export type AIAction = 'process' | 'translate' | 'image' | 'attach_image' | 'submit_review' | 'approve' | 'reject' |
   'schedule' | 'cancel_schedule' | 'retry' | 'publish_now' | 'archive' | 'withdraw';
 export interface AIListParams { q?: string; status?: string; category?: string; from?: string; to?: string; page?: number; limit?: number }
+export interface AIActionResult { success: boolean; version?: number; status?: AIStatus; task_id?: number | null; translated?: boolean }
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '请求失败，请稍后重试';
@@ -92,7 +93,7 @@ export const aiContentApi = {
   get: (id: number) => request<AIDetail>(`/${id}`),
   update: (id: number, data: Partial<AIContent> & { version: number }) => request<{ success: boolean }>(`/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   action: (id: number, action: AIAction, version: number, extra: Record<string, unknown> = {}) =>
-    request<{ success: boolean }>(`/${id}/action`, { method: 'POST', body: JSON.stringify({ ...extra, action, version }) }),
+    request<AIActionResult>(`/${id}/action`, { method: 'POST', body: JSON.stringify({ ...extra, action, version }) }),
   facts: () => request<{ list: AIFact[] }>('/facts'),
   createFact: (statement: string) => request('/facts', { method: 'POST', body: JSON.stringify({ statement, confirmed: true }) }),
   updateFact: (id: number, statement: string) => request(`/facts/${id}`, { method: 'PUT', body: JSON.stringify({ statement, confirmed: true }) }),
@@ -151,6 +152,10 @@ export function plainBody(value: unknown): string {
   if (typeof value !== 'string') return JSON.stringify(value);
   try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed.join('\n\n') : value; }
   catch { return value; }
+}
+export function missingEnglishFields(content: Pick<AIContent, 'title_en' | 'summary_en' | 'content_en'>): string[] {
+  const fields = [['title_en', '英文标题'], ['summary_en', '英文摘要'], ['content_en', '英文正文']] as const;
+  return fields.filter(([key]) => !plainBody(content[key]).trim()).map(([, label]) => label);
 }
 // SQLite无时区日期按UTC解释；排期显示与输入始终固定北京时间，不依赖浏览器时区。
 function utcDate(value: string) { return new Date(/[zZ]$|[+-]\d\d:\d\d$/.test(value) ? value : `${value.replace(' ', 'T')}Z`); }

@@ -25,7 +25,7 @@ async function imported(index = 1) {
 async function scheduled(index = 1) {
   const id = (await (await imported(index)).json()).id;
   // 只通过 API 做人工修改、提交与审核，不通过 SQL伪造审核。
-  expect((await api(`/${id}`, 'PUT', { version: 1, title_zh: `已人工核对的测试文章${index}`, category_zh: '技术文章', content_zh: '测试第一段\n\n测试第二段', seo_title: '人工SEO标题', seo_description: '人工SEO描述', keywords: ['测试关键词'] })).status).toBe(200);
+  expect((await api(`/${id}`, 'PUT', { version: 1, title_zh: `已人工核对的测试文章${index}`, title_en: `Manually reviewed synthetic article ${index}`, summary_en: 'Synthetic English summary for software testing.', category_zh: '技术文章', content_zh: '测试第一段\n\n测试第二段', content_en: 'Synthetic first paragraph\n\nSynthetic second paragraph', seo_title: '人工SEO标题', seo_description: '人工SEO描述', keywords: ['测试关键词'] })).status).toBe(200);
   expect((await api(`/${id}/action`, 'POST', { action: 'submit_review', version: 2 })).status).toBe(200);
   expect((await api(`/${id}/action`, 'POST', { action: 'approve', version: 2, acknowledge_warnings: true, note: '软件测试人工审核' })).status).toBe(200);
   const result = await api(`/${id}/action`, 'POST', { action: 'schedule', version: 2, scheduled_at: '2030-01-01T01:00:00.000Z' });
@@ -77,6 +77,8 @@ describe('First-phase acceptance integration', () => {
       const response = await detail.onRequestGet({ env, request: new Request(`https://guoyisprings.com/api/cms/news/${row.id}`, { headers: { Origin: origin } }), params: { id: String(row.id) } } as never);
       expect(response.status).toBe(200); expect(response.headers.get('Access-Control-Allow-Origin')).toBe(origin);
       const value = await response.json(); expect(value.ai_content_id).toBe(id); expect(value.title_zh).toBe('已人工核对的测试文章1');
+      expect(value.title_en).toBe('Manually reviewed synthetic article 1'); expect(value.summary_en).toBe('Synthetic English summary for software testing.');
+      expect(JSON.parse(value.content_en)).toEqual(['Synthetic first paragraph', 'Synthetic second paragraph']); expect(value.category_en).toBe('Technical Article');
     }
     const mutation = new Request(`https://guoyisprings.com/api/cms/news/${row.id}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ published: 1, title_zh: '绕过审核' }) });
     expect((await detail.onRequestPut({ env, request: mutation, params: { id: String(row.id) } } as never)).status).toBe(409);
@@ -92,7 +94,7 @@ describe('First-phase acceptance integration', () => {
     const withdraw = await api(`/${id}/action`, 'POST', { action: 'withdraw', version: 2 }); expect(withdraw.status).toBe(200);
     expect(db.sqlite.prepare('SELECT published FROM news WHERE id=?').get(before.id)?.published).toBe(0);
     let content = (await (await api(`/${id}`)).json()).content;
-    expect((await api(`/${id}`, 'PUT', { version: content.version, title_zh: '重审后的新标题' })).status).toBe(200);
+    expect((await api(`/${id}`, 'PUT', { version: content.version, title_zh: '重审后的新标题', title_en: 'Re-reviewed synthetic title' })).status).toBe(200);
     content = (await (await api(`/${id}`)).json()).content;
     expect((await api(`/${id}/action`, 'POST', { action: 'publish_now', version: content.version })).status).toBe(409);
     await api(`/${id}/action`, 'POST', { action: 'submit_review', version: content.version });

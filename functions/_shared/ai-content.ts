@@ -52,6 +52,27 @@ export const CATEGORIES: Record<string, string> = {
   公司动态: "Company News",
   客户案例: "Customer Case",
 };
+export const ENGLISH_FIELDS = ["title_en", "summary_en", "content_en"] as const;
+export type EnglishField = (typeof ENGLISH_FIELDS)[number];
+export function missingEnglish(row: Partial<Record<EnglishField, unknown>>): EnglishField[] {
+  return ENGLISH_FIELDS.filter((field) => {
+    const value = row[field];
+    if (typeof value !== "string" || !value.trim()) return true;
+    if (field === "content_en") {
+      try {
+        const parsed = JSON.parse(value);
+        if (Array.isArray(parsed))
+          return !parsed.every((paragraph) => typeof paragraph === "string") ||
+            !parsed.some((paragraph) => paragraph.trim());
+      } catch { /* Pure text is the normal editable body format. */ }
+    }
+    return false;
+  });
+}
+export function assertEnglish(row: Partial<Record<EnglishField, unknown>>) {
+  if (missingEnglish(row).length)
+    throw new ContentError("英文标题、摘要与正文不能为空；请补齐并人工核对英语后重新审核", 409);
+}
 export function assertCategory(row: Pick<ContentRow, "category_zh">) {
   if (!CATEGORIES[row.category_zh])
     throw new ContentError("请选择技术文章、公司动态或客户案例分类", 409);
@@ -130,6 +151,7 @@ export function assertReviewed(row: ContentRow) {
     throw new ContentError("必须人工审核当前版本后才能发布或排期", 409);
   if (!row.title_zh.trim() || !row.content_zh.trim())
     throw new ContentError("标题与正文不能为空", 409);
+  assertEnglish(row);
 }
 export function assertEditable(row: ContentRow) {
   if (row.status === "published")
