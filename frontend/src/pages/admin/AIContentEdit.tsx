@@ -25,7 +25,7 @@ const showJSON = (value: unknown) => {
   if (typeof value === 'string') { try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; } }
   return JSON.stringify(value, null, 2) || '—';
 };
-const actionNames: Record<AIAction, string> = { process: 'AI整理文章', translate: '一键翻译英文', image: '生成图片', attach_image: '设置封面', submit_review: '提交审核', approve: '审核通过', reject: '退回修改', schedule: '确认排期', cancel_schedule: '取消排期', retry: '手动重试', publish_now: '立即发布', archive: '归档', withdraw: '撤回修改' };
+const actionNames: Record<AIAction, string> = { process: 'AI整理文章', translate: '一键翻译英文', image: '生成图片', attach_image: '设置封面', submit_review: '提交审核', approve: '审核通过', reject: '退回修改', schedule: '确认排期', cancel_schedule: '取消排期', retry: '手动重试', publish_now: '立即发布', archive: '归档', withdraw: '撤回修改', delete: '删除文章' };
 
 export default function AIContentEdit() {
   const { id } = useParams<{ id: string }>();
@@ -72,8 +72,8 @@ export default function AIContentEdit() {
     aiContentApi.config().then(config => {
       if (!active) return;
       setScheduleConfig(config.schedule);
-      const unavailable = [!config.text_configured ? '文本AI未配置' : '', !config.image_configured ? '图片AI未配置' : ''].filter(Boolean);
-      setConfigMessage(unavailable.length ? `${unavailable.join('；')}。管理员须在Cloudflare Pages配置server-only密钥及模型；本页不输入密钥。AI调用可能返回503，不影响手动编辑与上传。` : 'AI服务已配置，生成结果仍需人工审核；AI操作不会直接发布。');
+      const unavailable = [!config.text_configured ? '文本AI未配置' : '', !config.image_configured ? `图片AI未配置：${config.image_config_missing?.join('、') || '请检查密钥、图片模型和图片API地址'}` : '', config.r2_configured === false ? 'R2绑定或R2_PUBLIC_URL未完整配置' : ''].filter(Boolean);
+      setConfigMessage(unavailable.length ? `${unavailable.join('；')}。管理员须在Cloudflare Pages配置server-only密钥及模型；本页不输入密钥。AI调用可能返回503，不影响手动编辑；手动上传需R2配置完整。` : 'AI服务已配置，生成结果仍需人工审核；AI操作不会直接发布。');
     }).catch(err => { if (active) setConfigMessage(`服务配置读取失败：${errorMessage(err)}。不影响手工编辑。`); });
     return () => { active = false; };
   }, [contentID]);
@@ -123,13 +123,14 @@ export default function AIContentEdit() {
       translate: '确认根据已保存的中文标题、摘要和正文重新翻译英文？\n当前英文标题、摘要和正文将被替换，中文、SEO和图片不会改写。原审核与排期将失效，翻译后必须重新人工审核。',
       retry: '确认手工重试失败任务？服务未配置时仍将失败，不会绕过人工审核。',
       attach_image: '确认将此图片设为封面？原审核和排期将失效，需要重新审核。',
+      delete: `确认删除当前版本 v${content.version} 的「${content.title_zh}」？文章将从.com与.cn官网及新闻管理列表移除，原始Word、素材与历史记录保留在归档中；排期和运行中的AI任务取消。`,
     };
     if (confirmation[action] && !window.confirm(confirmation[action])) return;
     lock.current = true; setBusy(actionNames[action]); setError(''); setMessage('');
     try {
       const result = await aiContentApi.action(contentID, action, content.version, extra);
       const reviewMessage = result.translated ? '缺失英文已由服务端自动补齐；请核对最新版本的中英文内容后再审核通过。' : '请核对当前版本的中英文内容后再审核通过。';
-      setMessage(`${actionNames[action]}请求成功，以下状态与记录以服务器返回为准。${['process', 'translate', 'image', 'attach_image'].includes(action) ? '中英文内容或封面变更后必须重新审核。' : action === 'submit_review' ? reviewMessage : ''}`);
+      setMessage(action === 'delete' ? '文章已下架并归档，从官网与新闻管理列表移除。原始Word、图片和历史记录保留，可点击“返回新闻管理”继续操作。' : `${actionNames[action]}请求成功，以下状态与记录以服务器返回为准。${['process', 'translate', 'image', 'attach_image'].includes(action) ? '中英文内容或封面变更后必须重新审核。' : action === 'submit_review' ? reviewMessage : ''}`);
       setNote(''); await load();
     } catch (err) {
       const actionError = `${errorMessage(err)}；请求未确认成功，请查看当前状态与任务记录后重试。`;
@@ -161,7 +162,7 @@ export default function AIContentEdit() {
   const canEdit = !!content && !['published', 'archived', 'processing'].includes(content.status);
 
   return <div className="p-8 max-w-7xl space-y-6">
-    <div className="flex flex-wrap items-center justify-between gap-4"><div className="flex items-center gap-4"><Link to="/admin/ai-content"><Button variant="ghost" size="sm"><ArrowLeft className="w-4 h-4 mr-2" />返回运营中心</Button></Link><h1 className="text-3xl font-bold text-industrial-dark">AI素材详情 #{id}</h1></div><Button variant="outline" disabled={disabled} onClick={refresh}><RefreshCw className="w-4 h-4 mr-2" />刷新</Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-4"><div className="flex flex-wrap items-center gap-4"><Link to="/admin/news"><Button variant="ghost" size="sm"><ArrowLeft className="w-4 h-4 mr-2" />返回新闻管理</Button></Link><Link to="/admin/ai-content"><Button variant="ghost" size="sm">返回运营中心</Button></Link><h1 className="text-3xl font-bold text-industrial-dark">AI素材详情 #{id}</h1></div><Button variant="outline" disabled={disabled} onClick={refresh}><RefreshCw className="w-4 h-4 mr-2" />刷新</Button></div>
     {error && <div role="alert" className="flex gap-2 p-4 rounded-lg bg-red-50 text-red-600"><AlertCircle className="w-5 h-5 shrink-0" />{error}</div>}
     {message && <div role="status" className="p-4 rounded-lg bg-green-50 text-green-700">{message}</div>}
     {loading && <p className="text-center py-8 text-secondary">加载中…</p>}
@@ -169,7 +170,8 @@ export default function AIContentEdit() {
     {detail && content && form && <>
       <Card className="border-none shadow-sm"><CardContent className="pt-6 space-y-3"><div className="flex flex-wrap items-center gap-3"><span className="rounded-full bg-blue-50 text-blue-700 px-3 py-1 text-sm">{AI_STATUSES[content.status] || content.status}</span><span className="text-sm">当前版本 v{content.version} · 审核版本 {content.reviewed_version ?? '无'}</span>{content.news_id && <span className="text-sm">已关联新闻 #{content.news_id}</span>}<span className="text-sm text-secondary">更新：{beijingTime(content.updated_at)}（北京时间）</span></div>
         <p className="text-sm text-secondary">{configMessage}</p>
-        {!canEdit && <p className="text-amber-800 text-sm">{content.status === 'published' ? '已发布稿不能直接覆盖或归档；请在下方执行“撤回修改”，两站暂时下架后再编辑和重新审核。' : content.status === 'processing' ? 'AI处理中，页面自动刷新，也可手动刷新查看任务结果。若请求中断或任务长期未完成，可确认取消旧AI任务并恢复人工编辑；恢复后必须重新审核。' : '已归档素材只读，原件与历史记录保留。'}</p>}
+        <div className="flex flex-wrap gap-3"><Button asChild variant="outline"><Link to="/admin/ai-content?tab=settings">配置AI图片服务</Link></Button>{content.status === 'published' && <Button disabled={actionDisabled} onClick={() => void runAction('withdraw')}>撤回并编辑</Button>}<Button variant="outline" className="text-red-600" disabled={actionDisabled || content.status === 'archived'} onClick={() => void runAction('delete', { acknowledge_delete: true })}>删除文章（保留原件）</Button></div>
+        {!canEdit && <p className="text-amber-800 text-sm">{content.status === 'published' ? '点击上方“撤回并编辑”即可恢复编辑；文章暂时从两站下架，修改后重新审核发布。删除可直接使用上方按钮，原件与历史记录保留。' : content.status === 'processing' ? 'AI处理中，页面自动刷新，也可手动刷新查看任务结果。若请求中断或任务长期未完成，可确认取消旧AI任务并恢复人工编辑；恢复后必须重新审核。' : '已归档素材只读，原件与历史记录保留。'}</p>}
         {content.status === 'processing' && <Button type="button" variant="outline" aria-label="取消旧AI任务并恢复人工编辑" disabled={disabled || dirty} onClick={() => void recoverManualEditing()}>{busy === '恢复人工编辑' ? '恢复中…' : '取消旧AI任务并恢复人工编辑'}</Button>}
         {dirty && <p role="status" className="text-amber-800 bg-amber-50 rounded p-3 text-sm">有未保存修改，审核、AI操作与发布按钮已停用。保存任何正文或封面编辑后必须重新审核，原排期将取消。</p>}
       </CardContent></Card>

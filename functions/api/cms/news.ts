@@ -15,14 +15,18 @@ export const onRequestGet: PagesFunction<AdminEnv> = async ({ request, env }) =>
     const isAdmin = !!(await requireAdmin(request, env));
     const page = Math.max(1, Math.min(100000, Number.parseInt(url.searchParams.get('page') || '1') || 1));
     const limit = Math.max(1, Math.min(100, Number.parseInt(url.searchParams.get('limit') || '20') || 20));
-    const where = isAdmin ? '' : 'WHERE published = 1';
+    const conditions = [
+      ...(isAdmin ? [] : ['n.published = 1']),
+      "NOT EXISTS (SELECT 1 FROM ai_contents ac WHERE ac.id = n.ai_content_id AND ac.status = 'archived')",
+    ];
+    const where = `WHERE ${conditions.join(' AND ')}`;
     const rows = await env.DB.prepare(
       `SELECT id, title_zh, title_en, category_zh, category_en, summary_zh, summary_en,
        image, published, sort_order, created_at, published_at, ai_content_id,
-       seo_title, seo_description, keywords FROM news ${where}
-       ORDER BY sort_order ASC, COALESCE(published_at, created_at) DESC LIMIT ? OFFSET ?`
+       seo_title, seo_description, keywords FROM news n ${where}
+       ORDER BY n.sort_order ASC, COALESCE(n.published_at, n.created_at) DESC LIMIT ? OFFSET ?`
     ).bind(limit, (page - 1) * limit).all();
-    const total = await env.DB.prepare(`SELECT COUNT(*) as count FROM news ${where}`).first<{ count: number }>();
+    const total = await env.DB.prepare(`SELECT COUNT(*) as count FROM news n ${where}`).first<{ count: number }>();
     return jsonResponse({ list: rows.results, total: total?.count || 0, page, limit }, 200, request);
   } catch (error) {
     console.error('News list failed', error);

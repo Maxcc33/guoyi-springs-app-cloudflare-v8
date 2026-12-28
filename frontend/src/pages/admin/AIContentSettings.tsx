@@ -95,7 +95,9 @@ export default function AIContentSettings() {
       {configLoading ? <p>加载中…</p> : !config ? <p className="text-secondary">无法读取配置，请检查API并重试；不会以默认数据假装已配置。</p> : <form className="space-y-5" onSubmit={e => { e.preventDefault(); void saveConfig(); }}>
         <div className="grid md:grid-cols-2 gap-4">
           <div className={`p-3 rounded-lg text-sm ${config.text_configured ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-800'}`}>文本服务：{config.text_configured ? '已配置' : '未配置 / 暂不可用（调用将显示503）'}</div>
-          <div className={`p-3 rounded-lg text-sm ${config.image_configured ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-800'}`}>图片服务：{config.image_configured ? '已配置' : '未配置 / 暂不可用（仍可手动上传）'}</div>
+          <div className={`p-3 rounded-lg text-sm ${config.image_configured ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-800'}`}>图片服务：{config.image_configured ? '配置项已齐全（实际可用性以生成结果为准）' : `未配置：${config.image_config_missing?.join('、') || '请检查服务端密钥、图片模型与图片API地址'}；仍可手动上传。`}</div>
+          <p className="text-sm text-secondary md:col-span-2">生图功能已实现：保存图片Prompt后点击“生成图片”，成功图片保存到R2。图片服务须支持 /images/generations；只支持聊天的文本模型或API地址不能代替图片服务。AI_IMAGE_API_KEY在Cloudflare Pages中配置为服务端密钥，地址与模型在此页保存。</p>
+          {config.r2_configured === false && <p className="text-sm text-amber-800 md:col-span-2">图片存储未完整配置：请检查Pages的R2绑定与R2_PUBLIC_URL。</p>}
           <div className="p-3 rounded-lg bg-gray-50 text-sm md:col-span-2">原件加密：{config.source_configured === true ? '已配置' : config.source_configured === false ? '未配置，导入将返回503' : '服务端未返回配置状态，以导入API真实结果为准'}</div>
           {([['text_base_url', '文本API地址'], ['text_model', '文本模型'], ['image_base_url', '图片API地址'], ['image_model', '图片模型']] as const).map(([key, label]) => <label key={key} className="space-y-2"><span className="text-sm font-medium">{label}</span><Input value={config[key] || ''} disabled={configBusy} onChange={e => updateConfig(key, e.target.value)} placeholder={key.endsWith('url') ? 'https://…（不含密钥）' : '填入服务支持的模型名称'} /></label>)}
         </div>

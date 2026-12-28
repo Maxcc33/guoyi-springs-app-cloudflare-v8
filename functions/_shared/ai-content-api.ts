@@ -108,6 +108,38 @@ async function archive(env: AIContentEnv, row: ContentRow, version: unknown) {
   ]);
   if (!changed(r[0])) throw new ContentError("版本或状态已变化", 409);
 }
+async function deleteContent(
+  env: AIContentEnv,
+  row: ContentRow,
+  body: Record<string, unknown>,
+  admin: Admin,
+) {
+  assertVersion(row, body.version);
+  if (body.acknowledge_delete !== true)
+    throw new ContentError("删除必须确认 acknowledge_delete:true");
+  if (row.status === "archived")
+    throw new ContentError("内容已归档", 409);
+  const token = crypto.randomUUID(), time = nowUTC();
+  const result = await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE ai_contents SET status='archived',version=version+1,reviewed_version=NULL,reviewed_by=NULL,reviewed_at=NULL,scheduled_at=NULL,operation_token=?,updated_at=? WHERE id=? AND version=? AND status!='archived'",
+    ).bind(token, time, row.id, row.version),
+    env.DB.prepare(
+      "UPDATE news SET published=0,updated_at=? WHERE ai_content_id=? AND EXISTS(SELECT 1 FROM ai_contents c WHERE c.id=? AND c.version=? AND c.status='archived' AND c.operation_token=?)",
+    ).bind(time, row.id, row.id, row.version + 1, token),
+    env.DB.prepare(
+      "UPDATE ai_schedules SET status='cancelled',lease_token=NULL,lease_until=NULL,last_error='内容已删除',next_retry_at=NULL WHERE content_id=? AND status IN ('pending','running','retry') AND EXISTS(SELECT 1 FROM ai_contents c WHERE c.id=? AND c.version=? AND c.status='archived' AND c.operation_token=?)",
+    ).bind(row.id, row.id, row.version + 1, token),
+    env.DB.prepare(
+      "UPDATE ai_tasks SET status='cancelled',error='内容已删除，旧输出不得覆盖新版本',completed_at=? WHERE content_id=? AND status='running' AND EXISTS(SELECT 1 FROM ai_contents c WHERE c.id=? AND c.version=? AND c.status='archived' AND c.operation_token=?)",
+    ).bind(time, row.id, row.id, row.version + 1, token),
+    env.DB.prepare(
+      "INSERT INTO ai_publish_logs(content_id,status,message,created_at) SELECT id,'deleted',?,? FROM ai_contents WHERE id=? AND version=? AND status='archived' AND operation_token=?",
+    ).bind(`管理员逻辑删除：${actor(admin)}；保留原始记录`, time, row.id, row.version + 1, token),
+  ]);
+  if (!changed(result[0])) throw new ContentError("版本或状态已变化", 409);
+  return { success: true, deleted: true, archived: true, version: row.version + 1 };
+}
 async function imported(request: Request, env: AIContentEnv, admin: Admin) {
   const form = await request.formData(),
     files = form.getAll("file");
@@ -471,6 +503,7 @@ async function action(
 ) {
   assertVersion(row, body.version);
   const name = body.action;
+  if (name === "delete") return deleteContent(env, row, body, admin);
   if (name === "withdraw") {
     if (row.status !== "published" || row.news_id === null)
       throw new ContentError("仅已发布文章可以撤回", 409);

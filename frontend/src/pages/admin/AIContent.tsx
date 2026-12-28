@@ -11,7 +11,7 @@ const selectClass = 'h-10 rounded-md border border-input bg-background px-3 text
 type ImportRow = { filename: string; progress: number; state: 'waiting' | 'uploading' | 'success' | 'duplicate' | 'failed'; result?: AIImportResult; error?: string };
 
 export default function AIContent() {
-  const [tab, setTab] = useState('materials');
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') === 'settings' ? 'settings' : 'materials');
   const [list, setList] = useState<Content[]>([]);
   const [stats, setStats] = useState<Partial<Record<AIStatus, number>> | null>(null);
   const [total, setTotal] = useState(0);
