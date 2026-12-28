@@ -1,6 +1,7 @@
 import {
   ContentRow,
-  assertCategory,
+  assertReviewed,
+  CATEGORIES,
   nowUTC,
   paragraphsJSON,
   sanitizeError,
@@ -50,14 +51,12 @@ export async function publishSchedule(
       .bind(schedule.content_id)
       .first<ContentRow>();
     if (!content) throw new Error("工作稿不存在");
-    assertCategory(content);
-    if (!content.title_zh.trim() || !content.content_zh.trim())
-      throw new Error("标题与正文不能为空");
-    const guard = `c.id=? AND c.status='scheduled' AND c.version=? AND c.reviewed_version=c.version AND c.reviewed_by IS NOT NULL AND c.reviewed_by!='' AND EXISTS(SELECT 1 FROM ai_schedules s WHERE s.id=? AND s.content_id=c.id AND s.version=c.version AND s.status='running' AND s.lease_token=? AND s.lease_until>?)`;
+    assertReviewed(content);
+    const guard = `c.id=? AND c.status='scheduled' AND c.version=? AND c.reviewed_version=c.version AND c.reviewed_by IS NOT NULL AND c.reviewed_by!='' AND trim(c.title_en)!='' AND trim(c.summary_en)!='' AND trim(c.content_en)!='' AND EXISTS(SELECT 1 FROM ai_schedules s WHERE s.id=? AND s.content_id=c.id AND s.version=c.version AND s.status='running' AND s.lease_token=? AND s.lease_until>?)`;
     const result = await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO news(title_zh,title_en,category_zh,category_en,summary_zh,summary_en,content_zh,content_en,image,published,sort_order,updated_at,ai_content_id,seo_title,seo_description,keywords,published_at)
-    SELECT c.title_zh,c.title_en,c.category_zh,c.category_en,c.summary_zh,c.summary_en,?,?,c.image,1,0,?,c.id,c.seo_title,c.seo_description,c.keywords,? FROM ai_contents c WHERE ${guard}
+    SELECT c.title_zh,c.title_en,c.category_zh,?,c.summary_zh,c.summary_en,?,?,c.image,1,0,?,c.id,c.seo_title,c.seo_description,c.keywords,? FROM ai_contents c WHERE ${guard}
     ON CONFLICT(ai_content_id) WHERE ai_content_id IS NOT NULL DO UPDATE SET
     title_zh=excluded.title_zh,title_en=excluded.title_en,category_zh=excluded.category_zh,category_en=excluded.category_en,
     summary_zh=excluded.summary_zh,summary_en=excluded.summary_en,content_zh=excluded.content_zh,content_en=excluded.content_en,
@@ -65,6 +64,7 @@ export async function publishSchedule(
     seo_description=excluded.seo_description,keywords=excluded.keywords,published_at=excluded.published_at
     WHERE news.published=0`,
       ).bind(
+        CATEGORIES[content.category_zh],
         paragraphsJSON(content.content_zh),
         paragraphsJSON(content.content_en),
         clock,

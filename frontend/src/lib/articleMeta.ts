@@ -6,13 +6,14 @@ export interface ArticleMetaInput {
   image?: string;
   publishedAt?: string;
   updatedAt?: string;
+  language?: 'zh' | 'en';
 }
 
 // 返回清理函数，防止 SPA 导航后残留上一篇文章的 metadata。
 export function mountArticleMeta(article: ArticleMetaInput): () => void {
   const oldTitle = document.title;
   const restorers: (() => void)[] = [];
-  document.title = `${article.title} | 国益弹簧`;
+  document.title = `${article.title} | ${article.language === 'en' ? 'Guoyi Springs' : '国益弹簧'}`;
   const setMeta = (selector: string, name: string, value: string, property = false) => {
     let element = document.head.querySelector<HTMLMetaElement>(selector);
     if (element) {
@@ -56,7 +57,8 @@ export function mountArticleMeta(article: ArticleMetaInput): () => void {
     mainEntityOfPage: canonical, image: article.image || undefined,
     datePublished: article.publishedAt || undefined,
     dateModified: article.updatedAt || undefined,
-    publisher: { '@type': 'Organization', name: '台州市路桥国益弹簧制造有限公司', url: 'https://guoyisprings.com' },
+    inLanguage: article.language === 'en' ? 'en' : 'zh-CN',
+    publisher: { '@type': 'Organization', name: article.language === 'en' ? 'Guoyi Springs' : '台州市路桥国益弹簧制造有限公司', url: 'https://guoyisprings.com' },
   });
   document.head.appendChild(schema);
   return () => {

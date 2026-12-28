@@ -168,7 +168,7 @@ async function approved() {
   const id = await imported();
   db.sqlite
     .prepare(
-      "UPDATE ai_contents SET category_zh='技术文章',category_en='Technical Article' WHERE id=?",
+      "UPDATE ai_contents SET category_zh='技术文章',category_en='Technical Article',title_en='Synthetic spring article',summary_en='Synthetic summary for software testing only.',content_en='Synthetic content for software testing only.' WHERE id=?",
     )
     .run(id);
   expect(
@@ -294,7 +294,7 @@ describe("API review and operations", () => {
   it("never publishes unreviewed data or without warning acknowledgement", async () => {
     const id = await imported();
     db.sqlite
-      .prepare("UPDATE ai_contents SET category_zh='技术文章' WHERE id=?")
+      .prepare("UPDATE ai_contents SET category_zh='技术文章',title_en='Synthetic article',summary_en='Synthetic summary',content_en='Synthetic content' WHERE id=?")
       .run(id);
     expect(
       (
@@ -366,6 +366,9 @@ describe("API review and operations", () => {
                 content: JSON.stringify({
                   title_zh: "合成 AI 文章",
                   content_zh: "合成正文",
+                  title_en: "Synthetic AI article",
+                  summary_en: "Synthetic summary",
+                  content_en: "Synthetic content",
                   warnings: ["合成警告"],
                   keywords: ["测试"],
                 }),
@@ -477,6 +480,9 @@ describe("API review and operations", () => {
                 content: JSON.stringify({
                   title_zh: "旧AI输出",
                   content_zh: "旧正文",
+                  title_en: "Stale AI article",
+                  summary_en: "Stale AI summary",
+                  content_en: "Stale AI content",
                 }),
               },
             },
@@ -790,6 +796,9 @@ describe("structured imports and withdrawal revisions", () => {
           version: 2,
           title_zh: "修订标题",
           content_zh: "修订正文",
+          title_en: "Revised synthetic title",
+          content_en: "Revised synthetic content",
+          summary_en: "Revised synthetic summary",
         })
       ).status,
     ).toBe(200);

@@ -76,6 +76,7 @@ export default function NewsDetail() {
       description: language === 'zh' ? (news.seo_description || news.summary_zh) : (news.summary_en || news.seo_description || news.summary_zh),
       keywords: news.keywords, image: news.image,
       publishedAt: news.published_at || news.created_at, updatedAt: news.updated_at,
+      language,
     });
   }, [news, language]);
 
@@ -110,6 +111,7 @@ export default function NewsDetail() {
 
   const title = language === 'zh' ? news.title_zh : (news.title_en || news.title_zh);
   const category = language === 'zh' ? news.category_zh : (news.category_en || news.category_zh);
+  const summary = language === 'zh' ? news.summary_zh : (news.summary_en || news.summary_zh);
   const date = (news.published_at || news.created_at)?.slice(0, 10) || '';
 
   // 内容解析：支持 JSON 数组（段落数组）或纯文本
@@ -169,7 +171,8 @@ export default function NewsDetail() {
               </div>
             )}
 
-            <article className="prose prose-lg max-w-none">
+            {summary && <p className="mb-8 rounded-lg bg-gray-50 p-6 text-lg leading-relaxed text-gray-600 whitespace-pre-line">{summary}</p>}
+            <article lang={language === 'en' ? 'en' : 'zh-CN'} className="prose prose-lg max-w-none">
               {contentParagraphs.map((paragraph, index) => (
                 <p key={index} className="text-gray-700 leading-relaxed mb-6 whitespace-pre-line">
                   {paragraph}
