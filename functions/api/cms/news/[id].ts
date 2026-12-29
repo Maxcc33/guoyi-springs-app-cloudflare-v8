@@ -11,7 +11,7 @@ export const onRequestGet: PagesFunction<AdminEnv> = async (context) => {
   const isAdmin = !!(await requireAdmin(request, env));
 
   const row = await env.DB.prepare(
-    `SELECT * FROM news WHERE id = ? ${isAdmin ? '' : 'AND published = 1'}`
+    `SELECT * FROM news WHERE id = ? ${isAdmin ? '' : "AND published = 1 AND NOT EXISTS(SELECT 1 FROM ai_contents ac WHERE ac.id=news.ai_content_id AND ac.status='archived')"}`
   ).bind(id).first();
 
   if (!row) return jsonResponse({ error: '文章不存在' }, 404, request);
@@ -95,7 +95,7 @@ export const onRequestDelete: PagesFunction<AdminEnv> = async (context) => {
       .bind(params.id).first<{ ai_content_id: number | null }>();
     if (!existing) return jsonResponse({ error: '文章不存在' }, 404, request);
     if (existing.ai_content_id !== null) {
-      return jsonResponse({ error: 'AI 运营文章请在运营中心撤回或归档，保留原文与发布记录' }, 409, request);
+      return jsonResponse({ error: 'AI 运营文章请到 AI 内容运营中心使用删除入口下架并归档，保留原文与发布记录' }, 409, request);
     }
     await env.DB.prepare('DELETE FROM news WHERE id = ? AND ai_content_id IS NULL').bind(params.id).run();
     return jsonResponse({ success: true }, 200, request);

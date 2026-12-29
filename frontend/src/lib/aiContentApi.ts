@@ -47,13 +47,14 @@ export interface AIFact { id: number; statement: string; confirmed?: boolean | n
 export interface AIConfig {
   text_configured: boolean; image_configured: boolean; text_model: string; image_model: string;
   text_base_url: string; image_base_url: string;
+  image_config_missing?: string[];
   source_configured?: boolean;
   r2_configured?: boolean;
   schedule: { weekdays: number[]; time: string; timezone: string; enabled: boolean };
 }
 export interface AIImportResult { success: boolean; duplicate?: boolean; id?: number; filename: string; warnings?: string | string[]; error?: string }
 export type AIAction = 'process' | 'translate' | 'image' | 'attach_image' | 'submit_review' | 'approve' | 'reject' |
-  'schedule' | 'cancel_schedule' | 'retry' | 'publish_now' | 'archive' | 'withdraw';
+  'schedule' | 'cancel_schedule' | 'retry' | 'publish_now' | 'archive' | 'withdraw' | 'delete';
 export interface AIListParams { q?: string; status?: string; category?: string; from?: string; to?: string; page?: number; limit?: number }
 export interface AIActionResult { success: boolean; version?: number; status?: AIStatus; task_id?: number | null; translated?: boolean }
 

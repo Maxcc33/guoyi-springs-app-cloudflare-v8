@@ -47,6 +47,7 @@ export default function NewsEdit() {
       .then((data: NewsItem) => {
         if (data.ai_content_id) {
           setAIContentId(data.ai_content_id);
+          navigate(`/admin/ai-content/${data.ai_content_id}`, { replace: true });
           return;
         }
         setForm({
@@ -75,7 +76,7 @@ export default function NewsEdit() {
       })
       .catch(err => setError(err.message))
       .finally(() => setLoading(false));
-  }, [id, isNew]);
+  }, [id, isNew, navigate]);
 
   const set = (key: string, value: string | number) => setForm(f => ({ ...f, [key]: value }));
 

@@ -79,6 +79,9 @@ export async function readConfig(env: AIContentEnv): Promise<ServiceConfig> {
     schedule: { ...DEFAULT_SCHEDULE, ...value.schedule },
   };
 }
+function imageConfigMissing(config: ServiceConfig, env: AIContentEnv): string[] {
+  return [!env.AI_IMAGE_API_KEY ? 'AI_IMAGE_API_KEY（Cloudflare服务端密钥）' : '', !config.image_model ? '图片模型' : '', !config.image_base_url ? '图片API地址' : ''].filter(Boolean);
+}
 export function configView(config: ServiceConfig, env: AIContentEnv) {
   return {
     ...config,
@@ -92,6 +95,7 @@ export function configView(config: ServiceConfig, env: AIContentEnv) {
       config.image_model &&
       config.image_base_url
     ),
+    image_config_missing: imageConfigMissing(config, env),
     source_configured: sourceKeyConfigured(env.CONTENT_SOURCE_ENCRYPTION_KEY),
     r2_configured: !!(env.R2 && env.R2_PUBLIC_URL),
     adapter: "openai-compatible",
@@ -158,7 +162,7 @@ export function configuredService(
     base = config[`${type}_base_url`];
   if (!key || !model || !base)
     throw new ContentError(
-      `AI ${type === "text" ? "文本" : "图片"}服务未配置密钥、模型或地址`,
+      type === "image" ? `AI 图片服务未配置：${imageConfigMissing(config, env).join('、')}` : 'AI 文本服务未配置密钥、模型或地址',
       503,
     );
   return { key, model, base: publicBaseURL(base) };
