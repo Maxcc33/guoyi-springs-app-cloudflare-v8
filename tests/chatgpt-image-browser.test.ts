@@ -173,7 +173,8 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     await browserExpect(page.getByLabel('图片API地址', { exact: true })).toHaveValue('https://api.openai.com/v1');
     await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('synthetic-existing-image-model');
     await page.getByRole('button', { name: '保存非密钥配置', exact: true }).click();
-    await browserExpect(page.getByText('非密钥配置已保存；每篇文章仍需人工审核后排期。', { exact: true })).toBeVisible();
+    await browserExpect(page.getByRole('status').filter({ hasText: '非密钥配置已保存，但尚缺' })).toContainText('AI_TEXT_API_KEY');
+    await browserExpect(page.getByRole('status').filter({ hasText: '非密钥配置已保存，但尚缺' })).toContainText('AI_IMAGE_API_KEY');
     const stored = JSON.parse(String(db.sqlite.prepare('SELECT config_json FROM ai_config WHERE id=1').get()?.config_json));
     expect(stored).toMatchObject({ image_adapter: 'openai', image_base_url: 'https://api.openai.com/v1', image_size: '1536x1024', image_quality: 'medium', image_format: 'jpeg', image_model: 'synthetic-existing-image-model', text_model: 'synthetic-text-model', text_base_url: 'https://text.example.com/v1' });
     expect(stored).not.toHaveProperty('AI_IMAGE_API_KEY'); expect(spy).not.toHaveBeenCalled();
@@ -210,8 +211,8 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue(initial.image_model);
     await browserExpect(page.getByLabel('图片API地址', { exact: true })).toHaveValue(initial.image_base_url);
     await page.getByRole('button', { name: '火山引擎Seedream预设', exact: true }).click();
-    await browserExpect(page.getByRole('status')).toContainText('尚未保存或调用API');
-    await browserExpect(page.getByRole('status')).toContainText('用户指定');
+    await browserExpect(page.getByRole('status').filter({ hasText: '已预填火山引擎图片配置' })).toContainText('尚未保存或调用API');
+    await browserExpect(page.getByRole('status').filter({ hasText: '已预填火山引擎图片配置' })).toContainText('用户指定');
     await browserExpect(page.getByLabel('图片API地址', { exact: true })).toHaveValue('https://ark.cn-beijing.volces.com/api/v3');
     await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('doubao-seedream-5-5-261028');
     await browserExpect(page.getByLabel('图片背景', { exact: true })).toHaveValue('opaque');
@@ -232,7 +233,7 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('doubao-seedream-5-5-261028');
     await browserExpect(page.getByLabel('图片尺寸', { exact: true })).toHaveValue('1536x1024');
     await browserExpect(page.getByLabel('图片质量', { exact: true })).toHaveValue('medium');
-    await browserExpect(page.getByRole('status')).toContainText('请自行填写');
+    await browserExpect(page.getByRole('status').filter({ hasText: '已填入OpenAI Images地址' })).toContainText('请自行填写');
     await browserExpect(page.getByLabel('图片背景', { exact: true })).toHaveCount(0);
     await browserExpect(page.getByLabel('图片水印', { exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: '火山引擎Seedream预设', exact: true }).click();
@@ -247,7 +248,8 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
       expect(await page.getByLabel(label, { exact: true }).evaluate(element => getComputedStyle(element).fontSize)).toBe('16px');
     }
     await page.getByRole('button', { name: '保存非密钥配置', exact: true }).click();
-    await browserExpect(page.getByText('非密钥配置已保存；每篇文章仍需人工审核后排期。', { exact: true })).toBeVisible();
+    await browserExpect(page.getByRole('status').filter({ hasText: '非密钥配置已保存，但尚缺' })).toContainText('AI_TEXT_API_KEY');
+    await browserExpect(page.getByRole('status').filter({ hasText: '非密钥配置已保存，但尚缺' })).not.toContainText('AI_IMAGE_API_KEY');
     expect(saves).toHaveLength(1);
     expect(saves[0]).toEqual({
       text_model: initial.text_model, text_base_url: initial.text_base_url,
