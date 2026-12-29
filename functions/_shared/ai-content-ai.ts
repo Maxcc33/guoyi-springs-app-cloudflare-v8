@@ -18,7 +18,26 @@ export interface ServiceConfig {
   image_model: string;
   text_base_url: string;
   image_base_url: string;
+  image_adapter?: "compatible" | "openai";
+  image_size?: "auto" | "1024x1024" | "1536x1024" | "1024x1536";
+  image_quality?: "auto" | "low" | "medium" | "high";
+  image_format?: "png" | "jpeg" | "webp";
   schedule: typeof DEFAULT_SCHEDULE;
+}
+export const IMAGE_OPTIONS = {
+  image_adapter: ["compatible", "openai"],
+  image_size: ["auto", "1024x1024", "1536x1024", "1024x1536"],
+  image_quality: ["auto", "low", "medium", "high"],
+  image_format: ["png", "jpeg", "webp"],
+} as const;
+const IMAGE_DEFAULTS = {
+  image_adapter: "compatible", image_size: "auto", image_quality: "auto", image_format: "png",
+} as const;
+function readImageOptions(value: Partial<ServiceConfig>) {
+  return Object.fromEntries(Object.entries(IMAGE_OPTIONS).map(([key, options]) => {
+    const field = key as keyof typeof IMAGE_OPTIONS;
+    return [key, (options as readonly unknown[]).includes(value[field]) ? value[field] : IMAGE_DEFAULTS[field]];
+  })) as Required<Pick<ServiceConfig, keyof typeof IMAGE_OPTIONS>>;
 }
 export function publicHTTPS(value: unknown): string {
   if (typeof value !== "string") throw new ContentError("URL 必须为文本");
@@ -76,6 +95,7 @@ export async function readConfig(env: AIContentEnv): Promise<ServiceConfig> {
     image_model: value.image_model || env.AI_IMAGE_MODEL || "",
     text_base_url: safeBaseURL(value.text_base_url || env.AI_TEXT_BASE_URL || ""),
     image_base_url: safeBaseURL(value.image_base_url || env.AI_IMAGE_BASE_URL || ""),
+    ...readImageOptions(value),
     schedule: { ...DEFAULT_SCHEDULE, ...value.schedule },
   };
 }
@@ -111,6 +131,7 @@ export function validateConfig(
     "image_model",
     "text_base_url",
     "image_base_url",
+    ...Object.keys(IMAGE_OPTIONS),
     "schedule",
   ]);
   for (const key of Object.keys(body))
@@ -132,6 +153,14 @@ export function validateConfig(
       if (key.endsWith("base_url") && config[key])
         config[key] = publicBaseURL(config[key]);
     }
+  for (const key of Object.keys(IMAGE_OPTIONS) as (keyof typeof IMAGE_OPTIONS)[]) {
+    if (!(key in body)) continue;
+    if (!(IMAGE_OPTIONS[key] as readonly unknown[]).includes(body[key]))
+      throw new ContentError(`图片配置 ${key} 无效`);
+    Object.assign(config, { [key]: body[key] });
+  }
+  if (config.image_adapter === "openai" && config.image_base_url && config.image_base_url !== "https://api.openai.com/v1")
+    throw new ContentError("OpenAI 图片模式须使用 https://api.openai.com/v1；其他服务请选择兼容接口");
   if ("schedule" in body) {
     const s = body.schedule as typeof DEFAULT_SCHEDULE;
     if (
@@ -165,6 +194,8 @@ export function configuredService(
       type === "image" ? `AI 图片服务未配置：${imageConfigMissing(config, env).join('、')}` : 'AI 文本服务未配置密钥、模型或地址',
       503,
     );
+  if (type === "image" && config.image_adapter === "openai" && base !== "https://api.openai.com/v1")
+    throw new ContentError("OpenAI 图片模式的 API 地址无效，请检查服务配置", 503);
   return { key, model, base: publicBaseURL(base) };
 }
 async function apiJSON(
@@ -172,6 +203,7 @@ async function apiJSON(
   path: string,
   key: string,
   body: unknown,
+  timeoutMs = 45000,
 ): Promise<Record<string, any>> {
   let response: Response;
   try {
@@ -182,24 +214,64 @@ async function apiJSON(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(timeoutMs),
       redirect: "error",
     });
   } catch {
-    throw new ContentError("AI 服务请求失败或超时", 502);
+    throw new ContentError(path === "/images/generations" ? "图片请求中断或超时，生成与计费结果未知；请先核对任务和服务商记录，不要自动重试" : "AI 服务请求失败或超时", 502);
   }
-  const text = await response.text();
-  if (text.length > 16 * 1024 * 1024)
-    throw new ContentError("AI 输出过大", 502);
-  if (!response.ok)
-    throw new ContentError(`AI 服务 HTTP ${response.status}`, 502, text);
+  let text: string;
+  try { text = await limitedText(response, 16 * 1024 * 1024); }
+  catch (error) {
+    if (error instanceof ContentError) throw error;
+    throw new ContentError(path === "/images/generations" ? "图片响应读取中断，生成与计费结果未知；请先核对任务，不要自动重试" : "AI 响应读取失败或超时", 502);
+  }
+  const snapshot = safeSnapshot(text, key);
+  if (!response.ok) {
+    let code = "";
+    try { const data = JSON.parse(text); code = String(data?.error?.code || data?.error?.type || ""); } catch {}
+    const hint = path === "/images/generations" ? imageErrorHint(response.status, code) : "";
+    throw new ContentError(`AI 服务 HTTP ${response.status}${hint ? `：${hint}` : ""}`, 502, snapshot);
+  }
   try {
     const parsed = JSON.parse(text);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw 0;
     return parsed;
   } catch {
-    throw new ContentError("AI 返回非 JSON 数据", 502, text);
+    throw new ContentError("AI 返回非 JSON 数据", 502, snapshot);
   }
+}
+function safeSnapshot(text: string, key: string) {
+  return text.split(key).join("[redacted]")
+    .replace(/Bearer\s+[^\s"\\]+/gi, "Bearer [redacted]")
+    .replace(/(https:\/\/[^\s"\\?]+)\?[^\s"\\]*/g, "$1?[redacted]");
+}
+async function limitedText(response: Response, limit: number) {
+  if (Number(response.headers.get("content-length") || 0) > limit)
+    throw new ContentError("AI 输出过大", 502);
+  if (!response.body) return "";
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let size = 0, text = "";
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.length;
+      if (size > limit) { await reader.cancel(); throw new ContentError("AI 输出过大", 502); }
+      text += decoder.decode(part.value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally { reader.releaseLock(); }
+}
+function imageErrorHint(status: number, code: string) {
+  if (/insufficient_quota|billing|hard_limit/.test(code)) return "API 额度或预算不足，请检查 OpenAI API 计费；ChatGPT 会员额度不能直接替代 API 额度";
+  if (/moderation|content_policy|safety/.test(code)) return "图片描述未通过服务商安全检查，请调整 Prompt 后人工重新提交";
+  if (status === 401) return "图片 API Key 无效或已失效，请检查 Cloudflare 服务端密钥";
+  if (status === 403) return "账号无此图片模型权限，可能需要组织验证；请检查服务商控制台";
+  if (status === 404) return "图片模型或接口不存在，请填写账号实际支持的图片模型，不要使用聊天模型";
+  if (status === 429) return "图片服务限流或额度不足，请核查后人工重试，不会自动重复调用";
+  if (status === 400) return "图片参数或模型不支持，请核对模型、尺寸、质量和格式";
+  return "图片服务暂不可用，请先核查任务与服务商记录再决定是否重新生成";
 }
 export type TranslationInput = Pick<ContentRow, "title_zh" | "summary_zh" | "content_zh">;
 function validEnglish(value: unknown): value is string {
@@ -331,17 +403,26 @@ export async function generateImage(
   output: unknown;
 }> {
   const { key, model, base } = configuredService(config, env, "image");
+  const options = readImageOptions(config);
+  const parameters = config.image_adapter === "openai" ? {
+    size: options.image_size,
+    quality: options.image_quality,
+    output_format: options.image_format,
+    ...(options.image_format !== "png" ? { output_compression: 85 } : {}),
+  } : {};
   const response = await apiJSON(base, "/images/generations", key, {
     model,
     prompt: `${prompt}。安全约束：不要虚构真实厂房、设备、客户 logo 或认证标志；保持弹簧结构、线材、圈数与受力方向合理，不把概念示意图作为企业实拍。`,
     n: 1,
-  });
+    ...parameters,
+  }, 180000);
   const item = response.data?.[0];
   let bytes: Uint8Array;
   if (typeof item?.b64_json === "string") {
     if (item.b64_json.length > 8 * 1024 * 1024)
       throw new ContentError("图片超过 5MB", 502);
-    bytes = Uint8Array.from(atob(item.b64_json), (c) => c.charCodeAt(0));
+    try { bytes = Uint8Array.from(atob(item.b64_json), (c) => c.charCodeAt(0)); }
+    catch { throw new ContentError("AI 图片 base64 数据无效", 502); }
   } else if (typeof item?.url === "string") {
     const url = publicHTTPS(item.url);
     const res = await fetch(url, {
@@ -384,7 +465,11 @@ export async function generateImage(
     mime,
     output: {
       model,
-      revised_prompt: item.revised_prompt || "",
+      adapter: config.image_adapter || "compatible",
+      parameters,
+      revised_prompt: typeof item.revised_prompt === "string" ? safeSnapshot(item.revised_prompt, key) : "",
+      usage: response.usage && typeof response.usage === "object" && !Array.isArray(response.usage)
+        ? Object.fromEntries(Object.entries(response.usage).filter(([name, value]) => /^[a-z_]+$/.test(name) && typeof value === "number" && Number.isFinite(value))) : null,
       bytes: bytes.length,
     },
   };

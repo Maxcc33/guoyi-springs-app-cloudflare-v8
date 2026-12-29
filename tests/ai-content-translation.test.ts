@@ -325,6 +325,10 @@ describe('English invalidation and stale task protection', () => {
 
   it('preserves actively changed manual English and format-equivalent body, without invalidating for SEO/image/category edits', async () => {
     const id = fixture(english);
+    // Cover changes now require a real image already in this content's library.
+    // Keep this regression focused on English invalidation, not bypassing upload.
+    await env.R2.put('cms/new.png', new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64')));
+    db.sqlite.prepare('INSERT INTO ai_images(content_id,url,r2_key,prompt) VALUES(?,?,?,?)').run(id, 'https://media.example.com/cms/new.png', 'cms/new.png', '合成回归图片');
     expect((await api(`/${id}`, 'PUT', { version: 1, title_zh: '新标题', title_en: 'New human title', content_zh: JSON.stringify(chinese.content_zh.split('\n\n')),
       seo_title: '新SEO', image: 'https://media.example.com/cms/new.png', category_zh: '客户案例' })).status).toBe(200);
     expect(row(id)).toMatchObject({ title_en: 'New human title', summary_en: english.summary_en, content_en: english.content_en, category_en: 'Customer Case' });

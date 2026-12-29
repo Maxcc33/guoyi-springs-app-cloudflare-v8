@@ -30,10 +30,9 @@ import {
   validateConfig,
   configuredService,
   generateText,
-  generateImage,
   generateTranslation,
-  publicHTTPS,
 } from "./ai-content-ai";
+import { attachImage, assertLibraryImage, imageTask, imageView } from "./ai-content-images";
 import { publishSchedule } from "./ai-content-publisher";
 type Admin = { id: number; username: string };
 const actor = (a: Admin) => `${a.id}:${a.username}`;
@@ -63,6 +62,8 @@ async function edit(
   assertVersion(row, body.version);
   assertEditable(row);
   const edits = normalizeEdits(body);
+  if (edits.image && edits.image !== row.image)
+    await assertLibraryImage(env, row.id, edits.image);
   for (const [zh, en] of [
     ["title_zh", "title_en"], ["summary_zh", "summary_en"], ["content_zh", "content_en"],
   ] as const) {
@@ -305,7 +306,7 @@ async function detail(env: AIContentEnv, id: number) {
     reviews: (reviews as D1Result).results,
     schedules: (schedules as D1Result).results,
     logs: (logs as D1Result).results,
-    images: (images as D1Result).results,
+    images: (images as D1Result<{ prompt?: unknown }>).results.map(imageView),
   };
 }
 async function schedule(
@@ -339,7 +340,7 @@ async function schedule(
 async function aiTask(
   env: AIContentEnv,
   row: ContentRow,
-  type: "process" | "image" | "translate",
+  type: "process" | "translate",
   body: Record<string, unknown>,
   admin: Admin,
 ) {
@@ -366,15 +367,11 @@ async function aiTask(
   const facts = type === "process" ? await env.DB.prepare(
     "SELECT id,statement FROM ai_facts WHERE confirmed=1 ORDER BY id",
   ).all() : { results: [] };
-  const prompt =
-    typeof body.prompt === "string" ? body.prompt.trim() : row.image_prompt;
   const input =
-    type === "image"
-      ? { prompt, content_id: row.id, version: row.version }
-      : type === "translate"
+    type === "translate"
         ? { title_zh: row.title_zh, summary_zh: row.summary_zh, content_zh: row.content_zh, content_id: row.id, version: row.version, mode }
         : { source, content: row, facts: facts.results };
-  const model = type === "image" ? config.image_model : config.text_model;
+  const model = config.text_model;
   const task = await env.DB.prepare(
     "INSERT INTO ai_tasks(content_id,type,status,model,version,input_snapshot) VALUES(?,?,'running',?,?,?)",
   )
@@ -383,11 +380,7 @@ async function aiTask(
   const taskId = task.meta.last_row_id;
   let started = false;
   try {
-    configuredService(config, env, type === "image" ? "image" : "text");
-    if (type === "image" && (!prompt || prompt.length > 4000))
-      throw new ContentError("图片 prompt 不能为空且不超过4000字符");
-    if (type === "image" && !env.R2_PUBLIC_URL)
-      throw new ContentError("未配置图片 R2_PUBLIC_URL", 503);
+    configuredService(config, env, "text");
     const r = await env.DB.batch([
       env.DB.prepare(
         "UPDATE ai_contents SET status='processing',reviewed_version=NULL,reviewed_by=NULL,reviewed_at=NULL,scheduled_at=NULL,operation_token=?,updated_at=? WHERE id=? AND version=? AND operation_token IS ? AND NOT EXISTS(SELECT 1 FROM news n WHERE n.ai_content_id=ai_contents.id AND n.published=1) AND status NOT IN ('published','archived','processing')",
@@ -398,8 +391,7 @@ async function aiTask(
       throw new ContentError("内容版本变化或已有任务运行", 409);
     started = true;
     let output: string,
-      fields: Record<string, string>,
-      imageInfo: { url: string; key: string; prompt: string } | null = null;
+      fields: Record<string, string>;
     if (type === "process") {
       const result = await generateText(
         env,
@@ -408,7 +400,7 @@ async function aiTask(
       );
       output = result.raw;
       fields = result.fields;
-    } else if (type === "translate") {
+    } else {
       const result = await generateTranslation(env, config, {
         title_zh: row.title_zh, summary_zh: row.summary_zh, content_zh: row.content_zh,
       });
@@ -417,22 +409,6 @@ async function aiTask(
         ? Object.fromEntries(needed.map((field) => [field, result.fields[field]]))
         : result.fields;
       if (CATEGORIES[row.category_zh]) fields.category_en = CATEGORIES[row.category_zh];
-    } else {
-      const result = await generateImage(env, config, prompt),
-        ext =
-          result.mime === "image/jpeg"
-            ? "jpg"
-            : result.mime === "image/webp"
-              ? "webp"
-              : "png";
-      const key = `cms/ai-content/${row.id}/${crypto.randomUUID()}.${ext}`;
-      await env.R2.put(key, result.bytes, {
-        httpMetadata: { contentType: result.mime },
-      });
-      const url = `${env.R2_PUBLIC_URL.replace(/\/$/, "")}/${key}`;
-      imageInfo = { url, key, prompt };
-      fields = { image: url, image_prompt: prompt };
-      output = JSON.stringify({ ...(result.output as object), url, key });
     }
     const keys = Object.keys(fields),
       done = nowUTC();
@@ -454,22 +430,8 @@ async function aiTask(
         taskId,
       ),
     ];
-    if (imageInfo)
-      statements.push(
-        env.DB.prepare(
-          "INSERT INTO ai_images(content_id,url,r2_key,prompt) SELECT id,?,?,? FROM ai_contents WHERE id=? AND operation_token=? AND version=? AND status='draft'",
-        ).bind(
-          imageInfo.url,
-          imageInfo.key,
-          imageInfo.prompt,
-          row.id,
-          token,
-          row.version + 1,
-        ),
-      );
     const result = await env.DB.batch(statements);
     if (!changed(result[0])) {
-      if (imageInfo) await env.R2.delete(imageInfo.key);
       throw new ContentError("任务输出已过期，未覆盖新版本", 409);
     }
     return { success: true, task_id: taskId, version: row.version + 1, status: "draft", operationToken: token };
@@ -501,6 +463,11 @@ async function action(
   body: Record<string, unknown>,
   admin: Admin,
 ) {
+  // Completed image requests can replay with their original (now stale) version.
+  if (body.action === "image") {
+    const { operationToken: _, ...result } = await imageTask(env, row, body, actor(admin));
+    return result;
+  }
   assertVersion(row, body.version);
   const name = body.action;
   if (name === "delete") return deleteContent(env, row, body, admin);
@@ -528,41 +495,12 @@ async function action(
     await archive(env, row, body.version);
     return { success: true };
   }
-  if (name === "process" || name === "image" || name === "translate") {
+  if (name === "process" || name === "translate") {
     const { operationToken: _, ...result } = await aiTask(env, row, name, body, admin);
     return result;
   }
   if (name === "attach_image") {
-    assertEditable(row);
-    if (typeof body.url !== "string")
-      throw new ContentError("图片 URL 不能为空");
-    const url = publicHTTPS(body.url);
-    const key = typeof body.key === "string" ? body.key : null;
-    const publicBase = env.R2_PUBLIC_URL?.replace(/\/$/, "");
-    if (
-      !publicBase ||
-      !url.startsWith(`${publicBase}/cms/`) ||
-      (key &&
-        (key.startsWith("ai-content/sources/") ||
-          url !== `${publicBase}/${key}`))
-    )
-      throw new ContentError(
-        "请先使用现有 /api/admin/upload 上传图片，再关联返回的 URL/key",
-      );
-    if (key && !(await env.R2.head(key)))
-      throw new ContentError("R2 图片不存在");
-    const token = crypto.randomUUID();
-    const r = await env.DB.batch([
-      env.DB.prepare(
-        "UPDATE ai_contents SET image=?,status='draft',version=version+1,reviewed_version=NULL,reviewed_by=NULL,reviewed_at=NULL,scheduled_at=NULL,operation_token=?,updated_at=? WHERE id=? AND version=? AND status NOT IN ('published','archived') AND NOT EXISTS(SELECT 1 FROM news n WHERE n.ai_content_id=ai_contents.id AND n.published=1)",
-      ).bind(url, token, nowUTC(), row.id, row.version),
-      env.DB.prepare(cancelSQL).bind(row.id, row.id, token),
-      env.DB.prepare(
-        "INSERT INTO ai_images(content_id,url,r2_key,prompt) SELECT id,?,?,'手动关联' FROM ai_contents WHERE id=? AND operation_token=?",
-      ).bind(url, key, row.id, token),
-    ]);
-    if (!changed(r[0])) throw new ContentError("版本变化", 409);
-    return { success: true };
+    return attachImage(env, row, body, actor(admin));
   }
   if (name === "submit_review" || name === "approve" || name === "reject") {
     assertEditable(row);
@@ -682,6 +620,11 @@ async function action(
     )
       .bind(row.id)
       .first<{ type: string; input_snapshot: string }>();
+    if (last?.type === "image") {
+      let prompt = row.image_prompt;
+      try { const input = JSON.parse(last.input_snapshot); if (typeof input.prompt === "string") prompt = input.prompt; } catch {}
+      throw new ContentError("图片任务不可自动重试，可能已计费；请核查服务商结果后手工上传，或明确创建新图片并使用新的 idempotency_key", 409, JSON.stringify({ prompt }));
+    }
     let retryMode = "all";
     if (last?.type === "translate") {
       try { retryMode = JSON.parse(last.input_snapshot).mode === "missing" ? "missing" : "all"; } catch {}
@@ -689,7 +632,7 @@ async function action(
     const { operationToken: _, ...result } = await aiTask(
       env,
       row,
-      last?.type === "translate" ? "translate" : last?.type === "image" ? "image" : "process",
+      last?.type === "translate" ? "translate" : "process",
       last?.type === "translate" ? { ...body, mode: retryMode } : body,
       admin,
     );
