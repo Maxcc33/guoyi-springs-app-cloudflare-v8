@@ -18,6 +18,7 @@ const base: ServiceConfig = {
 };
 function mockDownload(bytes = png, headers: Record<string, string> = {}) {
   return vi.spyOn(globalThis, 'fetch')
+    .mockRejectedValue(new Error('Unexpected fetch in synthetic image test'))
     .mockResolvedValueOnce(Response.json({ data: [{ url: signedURL, size: '2K', output_format: 'png', background: 'auto' }] }))
     .mockResolvedValueOnce(new Response(bytes, { headers }));
 }
@@ -115,6 +116,8 @@ describe('Volcengine single-image request and bytes', () => {
     expect(url).toBe(`${VOLCENGINE_IMAGE_BASE_URL}/images/generations`);
     const payload = JSON.parse(String(init?.body));
     expect(Object.keys(payload).sort()).toEqual(['model', 'prompt', 'size', 'response_format', 'output_format', 'background', 'stream', 'watermark'].sort());
+    expect(payload).not.toHaveProperty('thinking');
+    expect(payload).not.toHaveProperty('reasoning_effort');
     expect(payload).toMatchObject({ model: 'doubao-seedream-5-5-261028', size: '2K', response_format: 'url', output_format: 'png', background: 'auto', stream: false, watermark: true });
     expect(payload.prompt).toContain('合成弹簧概念配图');
     expect(payload.prompt).toContain('不要虚构真实厂房');

@@ -4,7 +4,7 @@
 
 ## 代码交付与上线
 
-本轮开发分支为 `feat/volcengine-seedream-images`，通过 PR 交付，不直接修改或部署生产。这个新 PR 包含尚未合并的 PR #6 双通道功能，因此只需检查并合并本轮新 PR，无需重复合并 PR #6。若您已先合并 PR #6，也请检查本轮新 PR 再上线火山适配。
+火山引擎配图功能已经通过 PR #7 合并，该 PR 包含 PR #6 的双通道功能，无需重复合并 PR #6。本次关闭文本深度思考的适配使用独立分支 `fix/volcengine-text-disable-thinking`，另行通过 PR 交付，由管理员检查并合并，不直接修改或部署生产。
 
 本次无需新增 SQL，不重建 D1，不修改原新闻、产品或留言。已有的 `0002` 迁移不要重复执行。`.com` 和 `.cn` 仍共用现有新闻 API 和数据库。
 
@@ -52,6 +52,31 @@ ChatGPT 会员与火山引擎 API 是不同服务。后台 API 按火山账户�
 根地址不要填写完整的 `/images/generations` 接口地址，服务端会自动追加该路径。火山模式使用固定官方根地址，避免把图片密钥发送到错误服务。
 
 火山模式不发送 OpenAI 的 `quality`、`output_compression` 或 `n` 参数。透明背景只能输出 PNG，界面会帮助调整格式，服务端也会校验。手工上传仍接受 PNG、JPEG 和 WebP；火山 API 输出只使用 PNG 或 JPEG。
+
+## 火山文本整理与英文翻译：关闭深度思考
+
+文本与图片服务独立配置。使用火山整理文章和翻译英文时，在 Cloudflare Pages 的相应环境配置加密密钥 `AI_TEXT_API_KEY`，并在后台保存文本 API 根地址 `https://ark.cn-beijing.volces.com/api/v3`。文本模型可以填写已开通的 `doubao-seed-2-2-turbo-261215`，或对应的 `ep-...` 文本推理接入点 ID；不要填写 Seedream 图片模型。
+
+`functions/_shared/ai-content-ai.ts` 中的 `generateText`（文章整理）与 `generateTranslation`（英文翻译）复用以下后端请求结构。`messages` 沿用各函数已有的系统约束与文章数据，`key` 来自服务端 `AI_TEXT_API_KEY`，不写入请求正文：
+
+```typescript
+const response = await apiJSON(base, "/chat/completions", key, {
+  model,
+  ...textRequestOptions(base),
+  response_format: { type: "json_object" },
+  messages,
+});
+```
+
+对于上述官方火山根地址，`textRequestOptions(base)` 返回：
+
+```json
+{ "thinking": { "type": "disabled" } }
+```
+
+因此文章整理、单独英文翻译，以及整理后补齐英文的请求都关闭深度思考。火山该文本模型默认开启深度思考；关闭可减少不必要的思考开销，但不保证长文处理一定在现有超时内完成。其他 OpenAI 或兼容服务返回空选项，不发送火山专用参数；图片请求不受影响。无需新增数据库字段、后台开关或环境变量，既有配置缺失、请求失败和人工审核规则保持不变。
+
+本次参数适配通过独立 PR 交付，管理员检查并合并后等待新的 Cloudflare 生产部署成功，不直接修改线上配置或调用收费 AI。
 
 ## 方式一：ChatGPT 生图后手工上传
 
@@ -129,6 +154,9 @@ ChatGPT 会员与火山引擎 API 是不同服务。后台 API 按火山账户�
 
 ## 官方资料
 
+- [火山文本 Chat API](https://docs.volcengine.com/docs/ark/chat-api)
+- [火山结构化 JSON 输出](https://docs.volcengine.com/docs/ark/structured-output-beta)
+- [火山深度思考开关](https://docs.volcengine.com/docs/ark/deep-thinking)
 - [火山引擎图片生成 API](https://docs.volcengine.com/docs/ark/image-generation-api)
 - [Seedream 5.5 教程与模型 ID](https://docs.volcengine.com/docs/ark/seedream-5-5)
 - [火山方舟错误码](https://docs.volcengine.com/docs/ark/error-codes)

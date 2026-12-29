@@ -342,6 +342,14 @@ function articleObject(raw: string): Record<string, unknown> {
     throw new ContentError("AI 文章不是有效 JSON 对象", 502, raw);
   }
 }
+function textRequestOptions(base: string) {
+  // Ark Chat and Images share the official Beijing API root. Match the
+  // validated service URL, not a model ID (which may be an ep-... endpoint).
+  // Other OpenAI-compatible services must not receive Ark-only parameters.
+  return base === VOLCENGINE_IMAGE_BASE_URL
+    ? { thinking: { type: "disabled" as const } }
+    : {};
+}
 /** Translate only the current Chinese article; never send source files, facts,
  * SEO, images, status or credentials as user data to the text service. */
 export async function generateTranslation(
@@ -355,6 +363,7 @@ export async function generateTranslation(
   const { key, model, base } = configuredService(config, env, "text");
   const response = await apiJSON(base, "/chat/completions", key, {
     model,
+    ...textRequestOptions(base),
     response_format: { type: "json_object" },
     messages: [
       {
@@ -391,6 +400,7 @@ export async function generateText(
   const { key, model, base } = configuredService(config, env, "text");
   const response = await apiJSON(base, "/chat/completions", key, {
     model,
+    ...textRequestOptions(base),
     response_format: { type: "json_object" },
     messages: [
       {
