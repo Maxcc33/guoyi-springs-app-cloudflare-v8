@@ -41,44 +41,45 @@ export default function Settings() {
   const username = localStorage.getItem('admin_username') || 'admin';
 
   return (
-    <div className="p-8 max-w-2xl">
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-industrial-dark">账号设置</h1>
+    <div className="min-w-0 w-full p-4 sm:p-6 lg:p-8 max-w-2xl">
+      <div className="mb-6 sm:mb-8">
+        <h1 className="text-2xl sm:text-3xl font-bold text-industrial-dark break-words">账号设置</h1>
         <p className="text-secondary mt-1">管理您的账号信息</p>
       </div>
 
-      <Card className="border-none shadow-sm mb-6">
-        <CardHeader><CardTitle>账号信息</CardTitle></CardHeader>
-        <CardContent>
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 bg-primary rounded-full flex items-center justify-center text-2xl font-bold text-white">
+      <Card className="min-w-0 border-none shadow-sm mb-6">
+        <CardHeader className="p-4 sm:p-6"><CardTitle className="text-xl sm:text-2xl">账号信息</CardTitle></CardHeader>
+        <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+          <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+            <div className="w-12 h-12 sm:w-16 sm:h-16 shrink-0 bg-primary rounded-full flex items-center justify-center text-2xl font-bold text-white">
               {username[0]?.toUpperCase()}
             </div>
-            <div>
-              <p className="text-xl font-semibold text-industrial-dark">{username}</p>
+            <div className="min-w-0 flex-1">
+              <p className="text-lg sm:text-xl font-semibold text-industrial-dark [overflow-wrap:anywhere]">{username}</p>
               <p className="text-secondary">管理员</p>
             </div>
           </div>
         </CardContent>
       </Card>
 
-      <Card className="border-none shadow-sm">
-        <CardHeader><CardTitle>修改密码</CardTitle></CardHeader>
-        <CardContent>
+      <Card className="min-w-0 border-none shadow-sm">
+        <CardHeader className="p-4 sm:p-6"><CardTitle className="text-xl sm:text-2xl">修改密码</CardTitle></CardHeader>
+        <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
           {error && (
-            <div className="flex items-center gap-2 text-red-600 bg-red-50 p-3 rounded-lg mb-4 text-sm">
-              <AlertCircle className="w-4 h-4" /> {error}
+            <div className="flex items-start gap-2 text-red-600 bg-red-50 p-3 rounded-lg mb-4 text-sm">
+              <AlertCircle className="w-4 h-4 shrink-0" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span>
             </div>
           )}
           {success && (
-            <div className="flex items-center gap-2 text-green-600 bg-green-50 p-3 rounded-lg mb-4 text-sm">
-              <CheckCircle className="w-4 h-4" /> 密码修改成功！
+            <div className="flex items-start gap-2 text-green-600 bg-green-50 p-3 rounded-lg mb-4 text-sm">
+              <CheckCircle className="w-4 h-4 shrink-0" /><span className="min-w-0 flex-1 break-words">密码修改成功！</span>
             </div>
           )}
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-2">
+          <form onSubmit={handleSubmit} className="min-w-0 space-y-4">
+            <div className="min-w-0 space-y-2">
               <Label>当前密码</Label>
               <Input
+                className="min-w-0 w-full h-11 sm:h-10"
                 type="password"
                 value={form.oldPassword}
                 onChange={e => set('oldPassword', e.target.value)}
@@ -86,9 +87,10 @@ export default function Settings() {
                 required
               />
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <Label>新密码</Label>
               <Input
+                className="min-w-0 w-full h-11 sm:h-10"
                 type="password"
                 value={form.newPassword}
                 onChange={e => set('newPassword', e.target.value)}
@@ -96,9 +98,10 @@ export default function Settings() {
                 required
               />
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <Label>确认新密码</Label>
               <Input
+                className="min-w-0 w-full h-11 sm:h-10"
                 type="password"
                 value={form.confirmPassword}
                 onChange={e => set('confirmPassword', e.target.value)}
@@ -106,7 +109,7 @@ export default function Settings() {
                 required
               />
             </div>
-            <Button type="submit" className="bg-primary hover:bg-primary-hover gap-2" disabled={saving}>
+            <Button type="submit" className="h-11 sm:h-10 w-full sm:w-auto bg-primary hover:bg-primary-hover gap-2" disabled={saving}>
               <Save className="w-4 h-4" /> {saving ? '保存中...' : '修改密码'}
             </Button>
           </form>

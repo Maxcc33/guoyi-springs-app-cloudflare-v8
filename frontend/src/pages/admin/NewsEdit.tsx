@@ -115,48 +115,48 @@ export default function NewsEdit() {
   }
 
   if (aiContentId) {
-    return <div className="p-8 max-w-4xl space-y-6">
-      <Link to="/admin/news"><Button variant="ghost" className="gap-2"><ArrowLeft className="w-4 h-4" />返回新闻列表</Button></Link>
-      <Card className="border-none shadow-sm"><CardHeader><CardTitle>此文章由AI内容运营中心管理</CardTitle></CardHeader><CardContent className="space-y-4">
-        <p className="text-secondary">关联素材 #{aiContentId}，普通新闻编辑器不能修改、切换发布或绕过人工审核。请到运营中心查看审核、排期和发布记录。</p>
-        <Link to={`/admin/ai-content/${aiContentId}`}><Button>进入AI运营详情</Button></Link>
+    return <div className="min-w-0 w-full p-4 sm:p-6 lg:p-8 max-w-4xl space-y-6">
+      <Link to="/admin/news"><Button variant="ghost" className="h-11 sm:h-10 gap-2"><ArrowLeft className="w-4 h-4" />返回新闻列表</Button></Link>
+      <Card className="min-w-0 border-none shadow-sm"><CardHeader className="p-4 sm:p-6"><CardTitle className="text-xl sm:text-2xl leading-snug break-words">此文章由AI内容运营中心管理</CardTitle></CardHeader><CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-4">
+        <p className="text-secondary break-words">关联素材 #{aiContentId}，普通新闻编辑器不能修改、切换发布或绕过人工审核。请到运营中心查看审核、排期和发布记录。</p>
+        <Link to={`/admin/ai-content/${aiContentId}`}><Button className="h-11 sm:h-10">进入AI运营详情</Button></Link>
       </CardContent></Card>
     </div>;
   }
 
   return (
-    <div className="p-8 max-w-4xl">
-      <div className="flex items-center gap-4 mb-8">
+    <div className="min-w-0 w-full p-4 sm:p-6 lg:p-8 max-w-4xl">
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4 mb-6 sm:mb-8">
         <Link to="/admin/news">
-          <Button variant="ghost" size="sm" className="gap-2">
+          <Button variant="ghost" size="sm" className="h-11 sm:h-9 gap-2">
             <ArrowLeft className="w-4 h-4" /> 返回列表
           </Button>
         </Link>
-        <h1 className="text-3xl font-bold text-industrial-dark">{isNew ? '新建文章（默认草稿）' : '编辑文章'}</h1>
+        <h1 className="min-w-0 text-2xl sm:text-3xl font-bold text-industrial-dark break-words">{isNew ? '新建文章（默认草稿）' : '编辑文章'}</h1>
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 text-red-600 bg-red-50 p-4 rounded-lg mb-6">
-          <AlertCircle className="w-5 h-5" /> {error}
+        <div className="flex items-start gap-2 text-red-600 bg-red-50 p-4 rounded-lg mb-6">
+          <AlertCircle className="w-5 h-5 shrink-0" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} className="min-w-0 space-y-6">
         {/* 基本信息 */}
-        <Card className="border-none shadow-sm">
-          <CardHeader><CardTitle>基本信息</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
+        <Card className="min-w-0 border-none shadow-sm">
+          <CardHeader className="p-4 sm:p-6"><CardTitle className="text-xl sm:text-2xl">基本信息</CardTitle></CardHeader>
+          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-4">
+            <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="min-w-0 space-y-2">
                 <Label>中文标题 *</Label>
-                <Input value={form.title_zh} onChange={e => set('title_zh', e.target.value)} placeholder="请输入中文标题" required />
+                <Input className="min-w-0 w-full h-11 sm:h-10" value={form.title_zh} onChange={e => set('title_zh', e.target.value)} placeholder="请输入中文标题" required />
               </div>
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 <Label>英文标题</Label>
-                <Input value={form.title_en} onChange={e => set('title_en', e.target.value)} placeholder="English title (optional)" />
+                <Input className="min-w-0 w-full h-11 sm:h-10" value={form.title_en} onChange={e => set('title_en', e.target.value)} placeholder="English title (optional)" />
               </div>
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <Label>文章分类 *</Label>
               <select
                 value={form.category_zh}
@@ -167,75 +167,78 @@ export default function NewsEdit() {
                     set('category_en', cat.en);
                   }
                 }}
-                className="w-full md:w-64 h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                className="min-w-0 w-full max-w-full md:w-64 h-11 sm:h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               >
                 {NEWS_CATEGORIES.map(cat => (
                   <option key={cat.zh} value={cat.zh}>{cat.zh} / {cat.en}</option>
                 ))}
               </select>
-              <p className="text-xs text-secondary">当前英文分类：{form.category_en}</p>
+              <p className="text-xs text-secondary [overflow-wrap:anywhere]">当前英文分类：{form.category_en}</p>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
+            <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="min-w-0 space-y-2">
                 <Label>中文摘要</Label>
-                <Textarea value={form.summary_zh} onChange={e => set('summary_zh', e.target.value)} placeholder="简短描述，显示在列表页" rows={2} />
+                <Textarea className="min-w-0 w-full" value={form.summary_zh} onChange={e => set('summary_zh', e.target.value)} placeholder="简短描述，显示在列表页" rows={2} />
               </div>
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 <Label>英文摘要</Label>
-                <Textarea value={form.summary_en} onChange={e => set('summary_en', e.target.value)} placeholder="Short description in English" rows={2} />
+                <Textarea className="min-w-0 w-full" value={form.summary_en} onChange={e => set('summary_en', e.target.value)} placeholder="Short description in English" rows={2} />
               </div>
             </div>
           </CardContent>
         </Card>
 
         {/* 封面图片 */}
-        <Card className="border-none shadow-sm">
-          <CardHeader><CardTitle>封面图片</CardTitle></CardHeader>
-          <CardContent>
-            <ImageUpload value={form.image} onChange={url => set('image', url)} label="封面图片" />
+        <Card className="min-w-0 border-none shadow-sm">
+          <CardHeader className="p-4 sm:p-6"><CardTitle className="text-xl sm:text-2xl">封面图片</CardTitle></CardHeader>
+          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+            <div className="min-w-0 [&_input]:min-w-0 [&_input]:h-11 sm:[&_input]:h-10 [&>div>div:first-child]:flex-col sm:[&>div>div:first-child]:flex-row [&>div>div]:max-w-full [&_button]:min-h-11 sm:[&_button]:min-h-0 [&_button]:min-w-11 sm:[&_button]:min-w-0 [&_p]:[overflow-wrap:anywhere]">
+              <ImageUpload value={form.image} onChange={url => set('image', url)} label="封面图片" />
+            </div>
           </CardContent>
         </Card>
 
         {/* 正文内容 */}
-        <Card className="border-none shadow-sm">
-          <CardHeader>
-            <CardTitle>正文内容</CardTitle>
+        <Card className="min-w-0 border-none shadow-sm">
+          <CardHeader className="p-4 sm:p-6">
+            <CardTitle className="text-xl sm:text-2xl">正文内容</CardTitle>
             <p className="text-sm text-secondary">用空行（回车两次）分隔段落</p>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
+          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-4">
+            <div className="min-w-0 space-y-2">
               <Label>中文正文 *</Label>
               <Textarea
                 value={form.content_zh}
                 onChange={e => set('content_zh', e.target.value)}
                 placeholder="请输入文章正文内容，用空行分隔段落..."
                 rows={12}
-                className="font-mono text-sm"
+                className="min-w-0 w-full font-mono text-sm"
               />
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <Label>英文正文</Label>
               <Textarea
                 value={form.content_en}
                 onChange={e => set('content_en', e.target.value)}
                 placeholder="English content (optional)..."
                 rows={8}
-                className="font-mono text-sm"
+                className="min-w-0 w-full font-mono text-sm"
               />
             </div>
           </CardContent>
         </Card>
 
         {/* 发布设置 */}
-        <Card className="border-none shadow-sm">
-          <CardHeader><CardTitle>发布设置</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
+        <Card className="min-w-0 border-none shadow-sm">
+          <CardHeader className="p-4 sm:p-6"><CardTitle className="text-xl sm:text-2xl">发布设置</CardTitle></CardHeader>
+          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 min-h-11">
+              <div className="min-w-0 flex-1">
                 <Label>发布状态</Label>
                 <p className="text-sm text-secondary">关闭则保存为草稿，不在前台显示</p>
               </div>
               <Switch
+                className="shrink-0"
                 checked={form.published === 1}
                 onCheckedChange={v => set('published', v ? 1 : 0)}
               />
@@ -247,18 +250,18 @@ export default function NewsEdit() {
                 value={form.sort_order}
                 onChange={e => set('sort_order', Number(e.target.value))}
                 placeholder="数字越大越靠前，默认 0"
-                className="w-40"
+                className="min-w-0 w-full sm:w-40 h-11 sm:h-10"
               />
             </div>
           </CardContent>
         </Card>
 
-        <div className="flex gap-4">
-          <Button type="submit" className="bg-primary hover:bg-primary-hover gap-2" disabled={saving}>
+        <div className="flex flex-wrap gap-3 sm:gap-4">
+          <Button type="submit" className="h-11 sm:h-10 bg-primary hover:bg-primary-hover gap-2" disabled={saving}>
             <Save className="w-4 h-4" /> {saving ? '保存中...' : '保存文章'}
           </Button>
           <Link to="/admin/news">
-            <Button type="button" variant="outline">取消</Button>
+            <Button type="button" variant="outline" className="h-11 sm:h-10">取消</Button>
           </Link>
         </div>
       </form>

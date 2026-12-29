@@ -107,76 +107,78 @@ export default function BannersList() {
   };
 
   return (
-    <div className="p-8">
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h1 className="text-3xl font-bold text-industrial-dark">轮播图管理</h1>
+    <div className="min-w-0 w-full p-4 sm:p-6 lg:p-8">
+      <div className="flex flex-col items-start gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between mb-6 sm:mb-8">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-bold text-industrial-dark break-words">轮播图管理</h1>
           <p className="text-secondary mt-1">管理首页轮播图，共 {list.length} 张</p>
         </div>
         {!showForm && (
-          <Button onClick={handleNew} className="bg-primary hover:bg-primary-hover gap-2">
+          <Button onClick={handleNew} className="h-11 sm:h-10 bg-primary hover:bg-primary-hover gap-2">
             <Plus className="w-4 h-4" /> 添加轮播图
           </Button>
         )}
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 text-red-600 bg-red-50 p-4 rounded-lg mb-6">
-          <AlertCircle className="w-5 h-5" /> {error}
+        <div className="flex items-start gap-2 text-red-600 bg-red-50 p-4 rounded-lg mb-6">
+          <AlertCircle className="w-5 h-5 shrink-0" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span>
         </div>
       )}
 
       {/* 编辑表单 */}
       {showForm && (
-        <Card className="border-2 border-primary/20 shadow-sm mb-8">
-          <CardHeader>
-            <CardTitle>{editingId ? '编辑轮播图' : '添加轮播图'}</CardTitle>
+        <Card className="min-w-0 border-2 border-primary/20 shadow-sm mb-8">
+          <CardHeader className="p-4 sm:p-6">
+            <CardTitle className="text-xl sm:text-2xl">{editingId ? '编辑轮播图' : '添加轮播图'}</CardTitle>
           </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSave} className="space-y-4">
-              <div className="space-y-2">
+          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+            <form onSubmit={handleSave} className="min-w-0 space-y-4">
+              <div className="min-w-0 space-y-2">
                 <Label>轮播图图片 *</Label>
-                <ImageUpload value={form.image} onChange={url => set('image', url)} label="轮播图" />
+                <div className="min-w-0 [&_input]:min-w-0 [&_input]:h-11 sm:[&_input]:h-10 [&>div>div:first-child]:flex-col sm:[&>div>div:first-child]:flex-row [&>div>div]:max-w-full [&_button]:min-h-11 sm:[&_button]:min-h-0 [&_button]:min-w-11 sm:[&_button]:min-w-0 [&_p]:[overflow-wrap:anywhere]">
+                  <ImageUpload value={form.image} onChange={url => set('image', url)} label="轮播图" />
+                </div>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
+              <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="min-w-0 space-y-2">
                   <Label>中文标题</Label>
-                  <Input value={form.title_zh} onChange={e => set('title_zh', e.target.value)} placeholder="如：20年专业制造经验" />
+                  <Input className="min-w-0 w-full h-11 sm:h-10" value={form.title_zh} onChange={e => set('title_zh', e.target.value)} placeholder="如：20年专业制造经验" />
                 </div>
-                <div className="space-y-2">
+                <div className="min-w-0 space-y-2">
                   <Label>英文标题</Label>
-                  <Input value={form.title_en} onChange={e => set('title_en', e.target.value)} placeholder="e.g. 20 Years of Experience" />
+                  <Input className="min-w-0 w-full h-11 sm:h-10" value={form.title_en} onChange={e => set('title_en', e.target.value)} placeholder="e.g. 20 Years of Experience" />
                 </div>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
+              <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="min-w-0 space-y-2">
                   <Label>中文副标题</Label>
-                  <Input value={form.subtitle_zh} onChange={e => set('subtitle_zh', e.target.value)} placeholder="副标题文字" />
+                  <Input className="min-w-0 w-full h-11 sm:h-10" value={form.subtitle_zh} onChange={e => set('subtitle_zh', e.target.value)} placeholder="副标题文字" />
                 </div>
-                <div className="space-y-2">
+                <div className="min-w-0 space-y-2">
                   <Label>英文副标题</Label>
-                  <Input value={form.subtitle_en} onChange={e => set('subtitle_en', e.target.value)} placeholder="Subtitle in English" />
+                  <Input className="min-w-0 w-full h-11 sm:h-10" value={form.subtitle_en} onChange={e => set('subtitle_en', e.target.value)} placeholder="Subtitle in English" />
                 </div>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
+              <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="min-w-0 space-y-2">
                   <Label>点击跳转链接</Label>
-                  <Input value={form.link} onChange={e => set('link', e.target.value)} placeholder="/contact 或 /products" />
+                  <Input className="min-w-0 w-full h-11 sm:h-10" value={form.link} onChange={e => set('link', e.target.value)} placeholder="/contact 或 /products" />
                 </div>
-                <div className="space-y-2">
+                <div className="min-w-0 space-y-2">
                   <Label>排序权重</Label>
-                  <Input type="number" value={form.sort_order} onChange={e => set('sort_order', Number(e.target.value))} className="w-32" />
+                  <Input type="number" value={form.sort_order} onChange={e => set('sort_order', Number(e.target.value))} className="min-w-0 w-full sm:w-32 h-11 sm:h-10" />
                 </div>
               </div>
-              <div className="flex items-center gap-3">
-                <Switch checked={form.published === 1} onCheckedChange={v => set('published', v ? 1 : 0)} />
+              <div className="flex flex-wrap items-center gap-3 min-h-11">
+                <Switch className="shrink-0" checked={form.published === 1} onCheckedChange={v => set('published', v ? 1 : 0)} />
                 <Label>立即发布</Label>
               </div>
-              <div className="flex gap-3 pt-2">
-                <Button type="submit" className="bg-primary hover:bg-primary-hover gap-2" disabled={saving}>
+              <div className="flex flex-wrap gap-3 pt-2">
+                <Button type="submit" className="h-11 sm:h-10 bg-primary hover:bg-primary-hover gap-2" disabled={saving}>
                   <Save className="w-4 h-4" /> {saving ? '保存中...' : '保存'}
                 </Button>
-                <Button type="button" variant="outline" onClick={handleCancel}>取消</Button>
+                <Button type="button" variant="outline" className="h-11 sm:h-10" onClick={handleCancel}>取消</Button>
               </div>
             </form>
           </CardContent>
@@ -191,39 +193,39 @@ export default function BannersList() {
       ) : list.length === 0 ? (
         <div className="text-center py-20">
           <p className="text-secondary mb-4">暂无轮播图</p>
-          <Button onClick={handleNew} className="bg-primary hover:bg-primary-hover gap-2">
+          <Button onClick={handleNew} className="h-11 sm:h-10 bg-primary hover:bg-primary-hover gap-2">
             <Plus className="w-4 h-4" /> 添加第一张轮播图
           </Button>
         </div>
       ) : (
         <div className="space-y-4">
           {list.map((item) => (
-            <Card key={item.id} className="border-none shadow-sm overflow-hidden">
-              <div className="flex items-center gap-4 p-4">
-                <div className="w-32 h-20 bg-gray-100 rounded-lg overflow-hidden flex-shrink-0">
+            <Card key={item.id} className="min-w-0 border-none shadow-sm overflow-hidden">
+              <div className="flex min-w-0 flex-col items-stretch md:flex-row md:items-center gap-4 p-4">
+                <div className="w-full max-w-xs h-32 md:w-32 md:h-20 bg-gray-100 rounded-lg overflow-hidden shrink-0">
                   {item.image ? (
                     <img src={item.image} alt={item.title_zh} className="w-full h-full object-cover" />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-gray-400 text-xs">无图片</div>
                   )}
                 </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className={`text-xs px-2 py-0.5 rounded-full ${item.published ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+                <div className="flex-1 min-w-0 w-full md:w-auto">
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <span className={`shrink-0 text-xs px-2 py-0.5 rounded-full ${item.published ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
                       {item.published ? '已发布' : '已隐藏'}
                     </span>
                     <span className="text-xs text-secondary">排序: {item.sort_order}</span>
                   </div>
-                  <p className="font-medium text-industrial-dark">{item.title_zh || '（无标题）'}</p>
-                  {item.subtitle_zh && <p className="text-sm text-secondary truncate">{item.subtitle_zh}</p>}
-                  {item.link && <p className="text-xs text-primary mt-1">链接: {item.link}</p>}
+                  <p className="font-medium text-industrial-dark [overflow-wrap:anywhere]">{item.title_zh || '（无标题）'}</p>
+                  {item.subtitle_zh && <p className="text-sm text-secondary line-clamp-2 md:line-clamp-none md:truncate [overflow-wrap:anywhere]">{item.subtitle_zh}</p>}
+                  {item.link && <p className="text-xs text-primary mt-1 [overflow-wrap:anywhere]">链接: {item.link}</p>}
                 </div>
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  <Button variant="ghost" size="sm" onClick={() => handleToggle(item)} className="text-gray-500 hover:text-primary">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button variant="ghost" size="sm" onClick={() => handleToggle(item)} className="h-11 min-w-11 md:h-9 md:min-w-0 text-gray-500 hover:text-primary">
                     {item.published ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </Button>
-                  <Button variant="outline" size="sm" onClick={() => handleEdit(item)}>编辑</Button>
-                  <Button variant="ghost" size="sm" onClick={() => handleDelete(item.id)} className="text-gray-500 hover:text-red-500">
+                  <Button variant="outline" size="sm" className="h-11 md:h-9" onClick={() => handleEdit(item)}>编辑</Button>
+                  <Button variant="ghost" size="sm" onClick={() => handleDelete(item.id)} className="h-11 min-w-11 md:h-9 md:min-w-0 text-gray-500 hover:text-red-500">
                     <Trash2 className="w-4 h-4" />
                   </Button>
                 </div>

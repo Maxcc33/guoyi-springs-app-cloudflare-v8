@@ -119,81 +119,83 @@ export default function ProductsEdit() {
   }
 
   return (
-    <div className="p-8 max-w-4xl">
-      <div className="flex items-center gap-4 mb-8">
+    <div className="min-w-0 w-full p-4 sm:p-6 lg:p-8 max-w-4xl">
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4 mb-6 sm:mb-8">
         <Link to="/admin/products">
-          <Button variant="ghost" size="sm" className="gap-2">
+          <Button variant="ghost" size="sm" className="h-11 sm:h-9 gap-2">
             <ArrowLeft className="w-4 h-4" /> 返回列表
           </Button>
         </Link>
-        <h1 className="text-3xl font-bold text-industrial-dark">{isNew ? '添加产品' : '编辑产品'}</h1>
+        <h1 className="min-w-0 text-2xl sm:text-3xl font-bold text-industrial-dark break-words">{isNew ? '添加产品' : '编辑产品'}</h1>
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 text-red-600 bg-red-50 p-4 rounded-lg mb-6">
-          <AlertCircle className="w-5 h-5" /> {error}
+        <div className="flex items-start gap-2 text-red-600 bg-red-50 p-4 rounded-lg mb-6">
+          <AlertCircle className="w-5 h-5 shrink-0" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
-        <Card className="border-none shadow-sm">
-          <CardHeader><CardTitle>基本信息</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
+      <form onSubmit={handleSubmit} className="min-w-0 space-y-6">
+        <Card className="min-w-0 border-none shadow-sm">
+          <CardHeader className="p-4 sm:p-6"><CardTitle className="text-xl sm:text-2xl">基本信息</CardTitle></CardHeader>
+          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-4">
+            <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="min-w-0 space-y-2">
                 <Label>中文名称 *</Label>
-                <Input value={form.name_zh} onChange={e => set('name_zh', e.target.value)} placeholder="如：不锈钢压簧" required />
+                <Input className="min-w-0 w-full h-11 sm:h-10" value={form.name_zh} onChange={e => set('name_zh', e.target.value)} placeholder="如：不锈钢压簧" required />
               </div>
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 <Label>英文名称</Label>
-                <Input value={form.name_en} onChange={e => set('name_en', e.target.value)} placeholder="e.g. Compression Springs" />
+                <Input className="min-w-0 w-full h-11 sm:h-10" value={form.name_en} onChange={e => set('name_en', e.target.value)} placeholder="e.g. Compression Springs" />
               </div>
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <Label>材质分类</Label>
               <select
                 value={form.material}
                 onChange={e => set('material', e.target.value)}
-                className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background"
+                className="min-w-0 w-full h-11 sm:h-10 border border-input rounded-md px-3 py-2 text-sm bg-background"
               >
                 {MATERIALS.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
               </select>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
+            <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="min-w-0 space-y-2">
                 <Label>中文描述</Label>
-                <Textarea value={form.description_zh} onChange={e => set('description_zh', e.target.value)} placeholder="产品简介" rows={3} />
+                <Textarea className="min-w-0 w-full" value={form.description_zh} onChange={e => set('description_zh', e.target.value)} placeholder="产品简介" rows={3} />
               </div>
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 <Label>英文描述</Label>
-                <Textarea value={form.description_en} onChange={e => set('description_en', e.target.value)} placeholder="Product description" rows={3} />
+                <Textarea className="min-w-0 w-full" value={form.description_en} onChange={e => set('description_en', e.target.value)} placeholder="Product description" rows={3} />
               </div>
             </div>
           </CardContent>
         </Card>
 
-        <Card className="border-none shadow-sm">
-          <CardHeader><CardTitle>产品图片</CardTitle></CardHeader>
-          <CardContent>
-            <ImageUpload value={form.image} onChange={url => set('image', url)} label="产品图片" />
+        <Card className="min-w-0 border-none shadow-sm">
+          <CardHeader className="p-4 sm:p-6"><CardTitle className="text-xl sm:text-2xl">产品图片</CardTitle></CardHeader>
+          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+            <div className="min-w-0 [&_input]:min-w-0 [&_input]:h-11 sm:[&_input]:h-10 [&>div>div:first-child]:flex-col sm:[&>div>div:first-child]:flex-row [&>div>div]:max-w-full [&_button]:min-h-11 sm:[&_button]:min-h-0 [&_button]:min-w-11 sm:[&_button]:min-w-0 [&_p]:[overflow-wrap:anywhere]">
+              <ImageUpload value={form.image} onChange={url => set('image', url)} label="产品图片" />
+            </div>
           </CardContent>
         </Card>
 
-        <Card className="border-none shadow-sm">
-          <CardHeader><CardTitle>产品规格</CardTitle></CardHeader>
-          <CardContent className="space-y-6">
-            <div>
-              <div className="flex items-center justify-between mb-3">
+        <Card className="min-w-0 border-none shadow-sm">
+          <CardHeader className="p-4 sm:p-6"><CardTitle className="text-xl sm:text-2xl">产品规格</CardTitle></CardHeader>
+          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-6">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <Label>中文规格参数</Label>
-                <Button type="button" variant="outline" size="sm" onClick={() => addSpec('zh')} className="gap-1">
+                <Button type="button" variant="outline" size="sm" onClick={() => addSpec('zh')} className="h-11 sm:h-9 gap-1">
                   <Plus className="w-3 h-3" /> 添加
                 </Button>
               </div>
               <div className="space-y-2">
                 {form.specs_zh.map((spec, i) => (
-                  <div key={i} className="flex gap-2">
-                    <Input value={spec} onChange={e => updateSpec('zh', i, e.target.value)} placeholder="如：线径范围: 0.2-8mm" />
-                    <Button type="button" variant="ghost" size="sm" onClick={() => removeSpec('zh', i)} className="text-red-400 hover:text-red-600">
+                  <div key={i} className="flex min-w-0 flex-wrap items-center gap-2">
+                    <Input className="min-w-0 w-full flex-1 basis-40 h-11 sm:h-10" value={spec} onChange={e => updateSpec('zh', i, e.target.value)} placeholder="如：线径范围: 0.2-8mm" />
+                    <Button type="button" variant="ghost" size="sm" onClick={() => removeSpec('zh', i)} className="h-11 min-w-11 shrink-0 sm:h-9 sm:min-w-0 text-red-400 hover:text-red-600">
                       <X className="w-4 h-4" />
                     </Button>
                   </div>
@@ -203,18 +205,18 @@ export default function ProductsEdit() {
                 )}
               </div>
             </div>
-            <div>
-              <div className="flex items-center justify-between mb-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <Label>英文规格参数</Label>
-                <Button type="button" variant="outline" size="sm" onClick={() => addSpec('en')} className="gap-1">
+                <Button type="button" variant="outline" size="sm" onClick={() => addSpec('en')} className="h-11 sm:h-9 gap-1">
                   <Plus className="w-3 h-3" /> 添加
                 </Button>
               </div>
               <div className="space-y-2">
                 {form.specs_en.map((spec, i) => (
-                  <div key={i} className="flex gap-2">
-                    <Input value={spec} onChange={e => updateSpec('en', i, e.target.value)} placeholder="e.g. Wire Diameter: 0.2-8mm" />
-                    <Button type="button" variant="ghost" size="sm" onClick={() => removeSpec('en', i)} className="text-red-400 hover:text-red-600">
+                  <div key={i} className="flex min-w-0 flex-wrap items-center gap-2">
+                    <Input className="min-w-0 w-full flex-1 basis-40 h-11 sm:h-10" value={spec} onChange={e => updateSpec('en', i, e.target.value)} placeholder="e.g. Wire Diameter: 0.2-8mm" />
+                    <Button type="button" variant="ghost" size="sm" onClick={() => removeSpec('en', i)} className="h-11 min-w-11 shrink-0 sm:h-9 sm:min-w-0 text-red-400 hover:text-red-600">
                       <X className="w-4 h-4" />
                     </Button>
                   </div>
@@ -224,45 +226,45 @@ export default function ProductsEdit() {
           </CardContent>
         </Card>
 
-        <Card className="border-none shadow-sm">
-          <CardHeader><CardTitle>应用领域</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
+        <Card className="min-w-0 border-none shadow-sm">
+          <CardHeader className="p-4 sm:p-6"><CardTitle className="text-xl sm:text-2xl">应用领域</CardTitle></CardHeader>
+          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-4">
+            <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="min-w-0 space-y-2">
                 <Label>中文应用领域</Label>
-                <Textarea value={form.applications_zh} onChange={e => set('applications_zh', e.target.value)} placeholder="如：机械设备、汽车配件、电子产品" rows={2} />
+                <Textarea className="min-w-0 w-full" value={form.applications_zh} onChange={e => set('applications_zh', e.target.value)} placeholder="如：机械设备、汽车配件、电子产品" rows={2} />
               </div>
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 <Label>英文应用领域</Label>
-                <Textarea value={form.applications_en} onChange={e => set('applications_en', e.target.value)} placeholder="e.g. Machinery, Auto Parts, Electronics" rows={2} />
+                <Textarea className="min-w-0 w-full" value={form.applications_en} onChange={e => set('applications_en', e.target.value)} placeholder="e.g. Machinery, Auto Parts, Electronics" rows={2} />
               </div>
             </div>
           </CardContent>
         </Card>
 
-        <Card className="border-none shadow-sm">
-          <CardHeader><CardTitle>发布设置</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
+        <Card className="min-w-0 border-none shadow-sm">
+          <CardHeader className="p-4 sm:p-6"><CardTitle className="text-xl sm:text-2xl">发布设置</CardTitle></CardHeader>
+          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 min-h-11">
+              <div className="min-w-0 flex-1">
                 <Label>发布状态</Label>
                 <p className="text-sm text-secondary">关闭则不在前台显示</p>
               </div>
-              <Switch checked={form.published === 1} onCheckedChange={v => set('published', v ? 1 : 0)} />
+              <Switch className="shrink-0" checked={form.published === 1} onCheckedChange={v => set('published', v ? 1 : 0)} />
             </div>
             <div className="space-y-2">
               <Label>排序权重</Label>
-              <Input type="number" value={form.sort_order} onChange={e => set('sort_order', Number(e.target.value))} className="w-40" />
+              <Input type="number" value={form.sort_order} onChange={e => set('sort_order', Number(e.target.value))} className="min-w-0 w-full sm:w-40 h-11 sm:h-10" />
             </div>
           </CardContent>
         </Card>
 
-        <div className="flex gap-4">
-          <Button type="submit" className="bg-primary hover:bg-primary-hover gap-2" disabled={saving}>
+        <div className="flex flex-wrap gap-3 sm:gap-4">
+          <Button type="submit" className="h-11 sm:h-10 bg-primary hover:bg-primary-hover gap-2" disabled={saving}>
             <Save className="w-4 h-4" /> {saving ? '保存中...' : '保存产品'}
           </Button>
           <Link to="/admin/products">
-            <Button type="button" variant="outline">取消</Button>
+            <Button type="button" variant="outline" className="h-11 sm:h-10">取消</Button>
           </Link>
         </div>
       </form>
