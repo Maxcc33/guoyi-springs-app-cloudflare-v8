@@ -18,7 +18,32 @@ export interface ServiceConfig {
   image_model: string;
   text_base_url: string;
   image_base_url: string;
+  image_adapter?: "compatible" | "openai" | "volcengine";
+  image_size?: "auto" | "1024x1024" | "1536x1024" | "1024x1536" | "1K" | "1.5K" | "2K";
+  image_quality?: "auto" | "low" | "medium" | "high";
+  image_format?: "png" | "jpeg" | "webp";
+  image_background?: "auto" | "opaque" | "transparent";
+  image_watermark?: boolean;
   schedule: typeof DEFAULT_SCHEDULE;
+}
+export const IMAGE_OPTIONS = {
+  image_adapter: ["compatible", "openai", "volcengine"],
+  image_size: ["auto", "1024x1024", "1536x1024", "1024x1536", "1K", "1.5K", "2K"],
+  image_quality: ["auto", "low", "medium", "high"],
+  image_format: ["png", "jpeg", "webp"],
+  image_background: ["auto", "opaque", "transparent"],
+  image_watermark: [true, false],
+} as const;
+const IMAGE_DEFAULTS = {
+  image_adapter: "compatible", image_size: "auto", image_quality: "auto", image_format: "png",
+  image_background: "auto", image_watermark: true,
+} as const;
+export const VOLCENGINE_IMAGE_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3";
+function readImageOptions(value: Partial<ServiceConfig>) {
+  return Object.fromEntries(Object.entries(IMAGE_OPTIONS).map(([key, options]) => {
+    const field = key as keyof typeof IMAGE_OPTIONS;
+    return [key, (options as readonly unknown[]).includes(value[field]) ? value[field] : IMAGE_DEFAULTS[field]];
+  })) as Required<Pick<ServiceConfig, keyof typeof IMAGE_OPTIONS>>;
 }
 export function publicHTTPS(value: unknown): string {
   if (typeof value !== "string") throw new ContentError("URL 必须为文本");
@@ -76,6 +101,7 @@ export async function readConfig(env: AIContentEnv): Promise<ServiceConfig> {
     image_model: value.image_model || env.AI_IMAGE_MODEL || "",
     text_base_url: safeBaseURL(value.text_base_url || env.AI_TEXT_BASE_URL || ""),
     image_base_url: safeBaseURL(value.image_base_url || env.AI_IMAGE_BASE_URL || ""),
+    ...readImageOptions(value),
     schedule: { ...DEFAULT_SCHEDULE, ...value.schedule },
   };
 }
@@ -111,6 +137,7 @@ export function validateConfig(
     "image_model",
     "text_base_url",
     "image_base_url",
+    ...Object.keys(IMAGE_OPTIONS),
     "schedule",
   ]);
   for (const key of Object.keys(body))
@@ -118,7 +145,7 @@ export function validateConfig(
       throw new ContentError(
         "仅可保存模型、服务地址和排期选项；密钥请在 Cloudflare 设置",
       );
-  const config = { ...old };
+  const config = { ...old, ...readImageOptions(old) };
   for (const key of [
     "text_model",
     "image_model",
@@ -132,6 +159,17 @@ export function validateConfig(
       if (key.endsWith("base_url") && config[key])
         config[key] = publicBaseURL(config[key]);
     }
+  for (const key of Object.keys(IMAGE_OPTIONS) as (keyof typeof IMAGE_OPTIONS)[]) {
+    if (!(key in body)) continue;
+    if (!(IMAGE_OPTIONS[key] as readonly unknown[]).includes(body[key]))
+      throw new ContentError(`图片配置 ${key} 无效`);
+    Object.assign(config, { [key]: body[key] });
+  }
+  if (config.image_adapter === "openai" && config.image_base_url && config.image_base_url !== "https://api.openai.com/v1")
+    throw new ContentError("OpenAI 图片模式须使用 https://api.openai.com/v1；其他服务请选择兼容接口");
+  if (config.image_adapter === "volcengine" && config.image_base_url && config.image_base_url !== VOLCENGINE_IMAGE_BASE_URL)
+    throw new ContentError(`火山引擎图片模式须使用 ${VOLCENGINE_IMAGE_BASE_URL}；不能将服务端密钥发送至其他服务`);
+  validateImageParameters(config);
   if ("schedule" in body) {
     const s = body.schedule as typeof DEFAULT_SCHEDULE;
     if (
@@ -152,6 +190,17 @@ export function validateConfig(
   }
   return config;
 }
+function validateImageParameters(config: ServiceConfig, status = 400) {
+  const options = readImageOptions(config);
+  if (options.image_adapter === "openai" && ["1K", "1.5K", "2K"].includes(options.image_size))
+    throw new ContentError("OpenAI 图片模式不支持 Seedream 尺寸档位，请选择 auto 或像素尺寸", status);
+  if (options.image_adapter === "volcengine") {
+    if (options.image_format === "webp")
+      throw new ContentError("火山引擎 Seedream 仅支持 PNG 或 JPEG 图片格式", status);
+    if (options.image_background === "transparent" && options.image_format !== "png")
+      throw new ContentError("火山引擎透明背景必须使用 PNG 图片格式", status);
+  }
+}
 export function configuredService(
   config: ServiceConfig,
   env: AIContentEnv,
@@ -165,6 +214,11 @@ export function configuredService(
       type === "image" ? `AI 图片服务未配置：${imageConfigMissing(config, env).join('、')}` : 'AI 文本服务未配置密钥、模型或地址',
       503,
     );
+  if (type === "image" && config.image_adapter === "openai" && base !== "https://api.openai.com/v1")
+    throw new ContentError("OpenAI 图片模式的 API 地址无效，请检查服务配置", 503);
+  if (type === "image" && config.image_adapter === "volcengine" && base !== VOLCENGINE_IMAGE_BASE_URL)
+    throw new ContentError("火山引擎图片模式的 API 地址无效，请使用官方方舟北京服务地址", 503);
+  if (type === "image") validateImageParameters(config, 503);
   return { key, model, base: publicBaseURL(base) };
 }
 async function apiJSON(
@@ -172,6 +226,8 @@ async function apiJSON(
   path: string,
   key: string,
   body: unknown,
+  timeoutMs = 45000,
+  imageAdapter: ServiceConfig["image_adapter"] = "compatible",
 ): Promise<Record<string, any>> {
   let response: Response;
   try {
@@ -182,24 +238,96 @@ async function apiJSON(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(timeoutMs),
       redirect: "error",
     });
   } catch {
-    throw new ContentError("AI 服务请求失败或超时", 502);
+    throw new ContentError(path === "/images/generations" ? "图片请求中断或超时，生成与计费结果未知；请先核对任务和服务商记录，不要自动重试" : "AI 服务请求失败或超时", 502);
   }
-  const text = await response.text();
-  if (text.length > 16 * 1024 * 1024)
-    throw new ContentError("AI 输出过大", 502);
-  if (!response.ok)
-    throw new ContentError(`AI 服务 HTTP ${response.status}`, 502, text);
+  let text: string;
+  try { text = await limitedText(response, 16 * 1024 * 1024); }
+  catch (error) {
+    if (error instanceof ContentError) throw error;
+    throw new ContentError(path === "/images/generations" ? "图片响应读取中断，生成与计费结果未知；请先核对任务，不要自动重试" : "AI 响应读取失败或超时", 502);
+  }
+  const snapshot = safeSnapshot(text, key);
+  if (!response.ok) {
+    let code = "";
+    try {
+      const data = JSON.parse(text), error = data?.error || data?.data?.[0]?.error;
+      code = String(error?.code || error?.type || "");
+    } catch {}
+    const hint = path === "/images/generations" ? imageErrorHint(response.status, code, imageAdapter) : "";
+    throw new ContentError(`AI 服务 HTTP ${response.status}${hint ? `：${hint}` : ""}`, 502, snapshot);
+  }
+  let parsed: Record<string, any>;
   try {
-    const parsed = JSON.parse(text);
+    parsed = JSON.parse(text);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw 0;
-    return parsed;
   } catch {
-    throw new ContentError("AI 返回非 JSON 数据", 502, text);
+    throw new ContentError("AI 返回非 JSON 数据", 502, snapshot);
   }
+  // Ark may report a failed generation inside an HTTP 200 response. Never
+  // mistake it for success or retry a possibly billed request automatically.
+  if (path === "/images/generations" && (parsed.error || parsed.data?.[0]?.error)) {
+    const error = parsed.error || parsed.data[0].error;
+    const hint = imageErrorHint(response.status, String(error?.code || error?.type || ""), imageAdapter);
+    throw new ContentError(`${imageAdapter === "volcengine" ? "火山引擎" : "AI"}图片服务返回错误：${hint}`, 502, snapshot);
+  }
+  return parsed;
+}
+function safeSnapshot(text: string, key: string) {
+  return text.split(key).join("[redacted]")
+    .replace(/Bearer\s+[^\s"\\]+/gi, "Bearer [redacted]")
+    .replace(/(https:\/\/[^\s"\\?]+)\?[^\s"\\]*/g, "$1?[redacted]");
+}
+async function limitedText(response: Response, limit: number) {
+  if (Number(response.headers.get("content-length") || 0) > limit)
+    throw new ContentError("AI 输出过大", 502);
+  if (!response.body) return "";
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let size = 0, text = "";
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.length;
+      if (size > limit) { await reader.cancel(); throw new ContentError("AI 输出过大", 502); }
+      text += decoder.decode(part.value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally { reader.releaseLock(); }
+}
+function imageErrorHint(status: number, code: string, adapter: ServiceConfig["image_adapter"] = "compatible") {
+  if (adapter === "volcengine") {
+    if (/sensitivecontent|riskdetection|contentsecuritydetection|moderation|content_policy|safety/i.test(code))
+      return "图片描述或输出未通过火山引擎安全检查，请调整 Prompt 后人工重新提交";
+    if (status === 401 || /authentication|invalidapikey|unauthorized/i.test(code))
+      return "火山引擎 API Key 无效或已失效，请检查 Cloudflare 服务端 AI_IMAGE_API_KEY 和方舟控制台";
+    if (/serviceoverdue|accountoverdue/i.test(code))
+      return "火山引擎账号或服务欠费，请核查方舟控制台余额与账单后人工重试";
+    if (/serviceNotOpen|modelNotOpen/i.test(code))
+      return "火山引擎账号尚未开通此图片模型，请在方舟控制台开通模型服务";
+    if (/modelIDAccessDisabled/i.test(code))
+      return "火山引擎此模型不支持直接使用模型 ID，请在方舟控制台创建并使用推理接入点 ep-id";
+    if (status === 404 || /invalidendpointormodel.*notfound/i.test(code))
+      return "火山引擎图片模型或推理接入点不存在，请核对模型 ID 或 ep-id";
+    if (status === 429 || /ratelimit|quotaexceeded/i.test(code))
+      return "火山引擎图片服务限流、额度或排队上限已达到，请核查配额后人工重试，不会自动重复调用";
+    if (status === 403 || /accessdenied|operationdenied/i.test(code))
+      return "火山引擎账号无此图片模型访问权限，请检查方舟控制台模型授权";
+    if (status === 400 || /invalidparameter/i.test(code))
+      return "火山引擎图片参数或模型不支持，请核对模型、尺寸、PNG/JPEG 格式和背景";
+    return "火山引擎图片服务暂不可用，生成与计费结果未知；请先核查任务与方舟控制台记录，不要自动重试";
+  }
+  if (/insufficient_quota|billing|hard_limit/.test(code)) return "API 额度或预算不足，请检查 OpenAI API 计费；ChatGPT 会员额度不能直接替代 API 额度";
+  if (/moderation|content_policy|safety/.test(code)) return "图片描述未通过服务商安全检查，请调整 Prompt 后人工重新提交";
+  if (status === 401) return "图片 API Key 无效或已失效，请检查 Cloudflare 服务端密钥";
+  if (status === 403) return "账号无此图片模型权限，可能需要组织验证；请检查服务商控制台";
+  if (status === 404) return "图片模型或接口不存在，请填写账号实际支持的图片模型，不要使用聊天模型";
+  if (status === 429) return "图片服务限流或额度不足，请核查后人工重试，不会自动重复调用";
+  if (status === 400) return "图片参数或模型不支持，请核对模型、尺寸、质量和格式";
+  return "图片服务暂不可用，请先核查任务与服务商记录再决定是否重新生成";
 }
 export type TranslationInput = Pick<ContentRow, "title_zh" | "summary_zh" | "content_zh">;
 function validEnglish(value: unknown): value is string {
@@ -331,60 +459,88 @@ export async function generateImage(
   output: unknown;
 }> {
   const { key, model, base } = configuredService(config, env, "image");
+  const options = readImageOptions(config);
+  const parameters = options.image_adapter === "volcengine" ? {
+    size: options.image_size === "auto" ? "2K" : options.image_size,
+    response_format: "url",
+    output_format: options.image_format,
+    background: options.image_background,
+    stream: false,
+    watermark: options.image_watermark,
+  } : options.image_adapter === "openai" ? {
+    size: options.image_size,
+    quality: options.image_quality,
+    output_format: options.image_format,
+    ...(options.image_format !== "png" ? { output_compression: 85 } : {}),
+  } : {};
   const response = await apiJSON(base, "/images/generations", key, {
     model,
     prompt: `${prompt}。安全约束：不要虚构真实厂房、设备、客户 logo 或认证标志；保持弹簧结构、线材、圈数与受力方向合理，不把概念示意图作为企业实拍。`,
-    n: 1,
-  });
+    ...(options.image_adapter !== "volcengine" ? { n: 1 } : {}),
+    ...parameters,
+  }, 180000, options.image_adapter);
   const item = response.data?.[0];
   let bytes: Uint8Array;
   if (typeof item?.b64_json === "string") {
     if (item.b64_json.length > 8 * 1024 * 1024)
       throw new ContentError("图片超过 5MB", 502);
-    bytes = Uint8Array.from(atob(item.b64_json), (c) => c.charCodeAt(0));
+    try { bytes = Uint8Array.from(atob(item.b64_json), (c) => c.charCodeAt(0)); }
+    catch { throw new ContentError("AI 图片 base64 数据无效", 502); }
   } else if (typeof item?.url === "string") {
-    const url = publicHTTPS(item.url);
-    const res = await fetch(url, {
-      signal: AbortSignal.timeout(30000),
-      redirect: "error",
-    });
-    if (
-      !res.ok ||
-      Number(res.headers.get("content-length") || 0) > 5 * 1024 * 1024
-    )
-      throw new ContentError("AI 图片下载失败或过大", 502);
-    const reader = res.body?.getReader();
-    if (!reader) throw new ContentError("图片为空", 502);
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    while (true) {
-      const part = await reader.read();
-      if (part.done) break;
-      size += part.value.length;
-      if (size > 5 * 1024 * 1024) {
-        await reader.cancel();
+    try {
+      const url = publicHTTPS(item.url);
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(30000),
+        redirect: "error",
+      });
+      if (!res.ok) throw new Error("download HTTP failure");
+      if (Number(res.headers.get("content-length") || 0) > 5 * 1024 * 1024)
         throw new ContentError("图片超过 5MB", 502);
+      const reader = res.body?.getReader();
+      if (!reader) throw new Error("missing image body");
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        while (true) {
+          const part = await reader.read();
+          if (part.done) break;
+          size += part.value.length;
+          if (size > 5 * 1024 * 1024) {
+            await reader.cancel();
+            throw new ContentError("图片超过 5MB", 502);
+          }
+          chunks.push(part.value);
+        }
+      } finally { reader.releaseLock(); }
+      bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const c of chunks) {
+        bytes.set(c, offset);
+        offset += c.length;
       }
-      chunks.push(part.value);
-    }
-    bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const c of chunks) {
-      bytes.set(c, offset);
-      offset += c.length;
+    } catch (error) {
+      if (error instanceof ContentError && error.message === "图片超过 5MB") throw error;
+      // Do not expose signed URLs or fetch/runtime errors after generation.
+      throw new ContentError("图片下载失败，生成可能已计费，不自动重试；请核对任务与服务商记录", 502);
     }
   } else throw new ContentError("AI 缺少图片数据", 502);
   if (!bytes.length || bytes.length > 5 * 1024 * 1024)
     throw new ContentError("AI 图片为空或过大", 502);
   const mime = imageMime(bytes);
   if (!mime) throw new ContentError("AI 返回的数据不是支持的真实图片", 502);
+  if (options.image_adapter === "volcengine" && mime !== "image/png" && mime !== "image/jpeg")
+    throw new ContentError("火山引擎 Seedream 返回的真实图片必须为 PNG 或 JPEG", 502);
   return {
     model,
     bytes,
     mime,
     output: {
       model,
-      revised_prompt: item.revised_prompt || "",
+      adapter: config.image_adapter || "compatible",
+      parameters,
+      revised_prompt: typeof item.revised_prompt === "string" ? safeSnapshot(item.revised_prompt, key) : "",
+      usage: response.usage && typeof response.usage === "object" && !Array.isArray(response.usage)
+        ? Object.fromEntries(Object.entries(response.usage).filter(([name, value]) => /^[a-z_]+$/.test(name) && typeof value === "number" && Number.isFinite(value))) : null,
       bytes: bytes.length,
     },
   };

@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import ImageUpload from '@/components/admin/ImageUpload';
+import { uploadImageAsset } from '@/lib/adminApi';
+import { buildImagePrompt, imageSourceLabel, imageModelLabel, latestTaskIsImage, validateImageFile, ManualImageSource } from '@/lib/aiImageWorkflow';
 import { aiContentApi, AIAction, AIDetail, AIContent, AIConfig, AI_STATUSES, AI_CATEGORIES, AIStatus, plainBody, stringList, missingEnglishFields, beijingTime, beijingInputToUTC, nextWeekSuggestions, errorMessage } from '@/lib/aiContentApi';
 
 type EditForm = {
@@ -44,6 +45,11 @@ export default function AIContentEdit() {
   const [scheduledAt, setScheduledAt] = useState('');
   const [configMessage, setConfigMessage] = useState('');
   const [scheduleConfig, setScheduleConfig] = useState<AIConfig['schedule'] | null>(null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imageSource, setImageSource] = useState<ManualImageSource>('chatgpt_manual');
+  const [hasUploadedAsset, setHasUploadedAsset] = useState(false);
+  const uploadedAsset = useRef<{ file: File; url: string; key: string } | null>(null);
+  const imageFileInput = useRef<HTMLInputElement>(null);
   const dirty = form !== null && JSON.stringify(form) !== savedForm;
   const disabled = !!busy || loading;
   const content = detail?.content;
@@ -64,6 +70,7 @@ export default function AIContentEdit() {
   const cancelRequests = useCallback(() => { requestID.current++; }, []);
   useEffect(() => {
     setDetail(null); setForm(null); setError(''); setMessage(''); setNote(''); setScheduledAt('');
+    setImageFile(null); setImageSource('chatgpt_manual'); setHasUploadedAsset(false); uploadedAsset.current = null;
     void load().catch(() => undefined);
     return cancelRequests;
   }, [load, cancelRequests]);
@@ -74,7 +81,7 @@ export default function AIContentEdit() {
       setScheduleConfig(config.schedule);
       const unavailable = [!config.text_configured ? '文本AI未配置' : '', !config.image_configured ? `图片AI未配置：${config.image_config_missing?.join('、') || '请检查密钥、图片模型和图片API地址'}` : '', config.r2_configured === false ? 'R2绑定或R2_PUBLIC_URL未完整配置' : ''].filter(Boolean);
       setConfigMessage(unavailable.length ? `${unavailable.join('；')}。管理员须在Cloudflare Pages配置server-only密钥及模型；本页不输入密钥。AI调用可能返回503，不影响手动编辑；手动上传需R2配置完整。` : 'AI服务已配置，生成结果仍需人工审核；AI操作不会直接发布。');
-    }).catch(err => { if (active) setConfigMessage(`服务配置读取失败：${errorMessage(err)}。不影响手工编辑。`); });
+    }).catch(err => { if (active) setConfigMessage(`服务配置读取失败：${errorMessage(err)}。不影响手工编辑、ChatGPT本地提示词或手工上传流程；上传实际结果以R2接口为准。`); });
     return () => { active = false; };
   }, [contentID]);
   useEffect(() => {
@@ -85,7 +92,7 @@ export default function AIContentEdit() {
 
   const setField = (key: keyof EditForm, value: string) => { setForm(old => old ? { ...old, [key]: value } : old); setAcknowledged(false); setMessage(''); };
   const save = async () => {
-    if (lock.current || !content || !form || !dirty) return;
+    if (lock.current || loading || !content || !form || !dirty || !canEdit) return;
     if (!AI_CATEGORIES.some(cat => cat.zh === form.category_zh && cat.en === form.category_en)) { setError('请选择固定的文章分类'); return; }
     lock.current = true; setBusy('保存'); setError(''); setMessage('');
     try {
@@ -113,6 +120,11 @@ export default function AIContentEdit() {
   };
   const runAction = async (action: AIAction, extra: Record<string, unknown> = {}) => {
     if (lock.current || !content || dirty || loading) return;
+    if (['image', 'attach_image', 'process', 'translate'].includes(action) && !canEdit) return;
+    if (action === 'retry' && latestTaskIsImage(detail?.tasks || [])) {
+      setError('最近任务是图片生成，不能通用重试。请先核对图片库与任务记录，确认是否已生成或收费，再使用“生成图片”或“重新生成图片”明确确认新生成；不会自动重试付费服务。');
+      return;
+    }
     if (action === 'approve' && !acknowledged) { setError('请先明确确认已人工核对全文和所有警告'); return; }
     if (action === 'reject' && !note.trim()) { setError('退回修改必须填写审核意见'); return; }
     const confirmation: Partial<Record<AIAction, string>> = {
@@ -121,19 +133,24 @@ export default function AIContentEdit() {
       withdraw: '确认撤回此已发布文章并进入修改流程？文章会从.com与.cn两站暂时下架，修改后必须重新人工审核才能发布。已发布新闻ID与历史记录由服务端保留。',
       process: 'AI整理可能改写当前工作稿并使已有审核失效，确定继续？',
       translate: '确认根据已保存的中文标题、摘要和正文重新翻译英文？\n当前英文标题、摘要和正文将被替换，中文、SEO和图片不会改写。原审核与排期将失效，翻译后必须重新人工审核。',
-      retry: '确认手工重试失败任务？服务未配置时仍将失败，不会绕过人工审核。',
+      image: '确认调用图片API收费服务进行一次新生成？\n生成后自动设为封面，原审核失效、排期取消，必须重新审核；不会自动重试。\n若上次失败、超时或网络中断，计费和结果可能未知，请先核对图片库、任务记录及服务商账单，再确认新生成。',
+      retry: '确认手工重试失败任务？服务未配置时仍将失败，不会绕过人工审核。若为图片任务，请核对结果与计费后使用图片通道明确确认新生成，不能通用重试。',
       attach_image: '确认将此图片设为封面？原审核和排期将失效，需要重新审核。',
       delete: `确认删除当前版本 v${content.version} 的「${content.title_zh}」？文章将从.com与.cn官网及新闻管理列表移除，原始Word、素材与历史记录保留在归档中；排期和运行中的AI任务取消。`,
     };
     if (confirmation[action] && !window.confirm(confirmation[action])) return;
     lock.current = true; setBusy(actionNames[action]); setError(''); setMessage('');
     try {
-      const result = await aiContentApi.action(contentID, action, content.version, extra);
+      // Each explicitly confirmed new image operation gets one key; no automatic paid retry.
+      const requestExtra = action === 'image' ? { ...extra, idempotency_key: crypto.randomUUID() } : extra;
+      const result = await aiContentApi.action(contentID, action, content.version, requestExtra);
       const reviewMessage = result.translated ? '缺失英文已由服务端自动补齐；请核对最新版本的中英文内容后再审核通过。' : '请核对当前版本的中英文内容后再审核通过。';
       setMessage(action === 'delete' ? '文章已下架并归档，从官网与新闻管理列表移除。原始Word、图片和历史记录保留，可点击“返回新闻管理”继续操作。' : `${actionNames[action]}请求成功，以下状态与记录以服务器返回为准。${['process', 'translate', 'image', 'attach_image'].includes(action) ? '中英文内容或封面变更后必须重新审核。' : action === 'submit_review' ? reviewMessage : ''}`);
       setNote(''); await load();
     } catch (err) {
-      const actionError = `${errorMessage(err)}；请求未确认成功，请查看当前状态与任务记录后重试。`;
+      const actionError = action === 'image'
+        ? `${errorMessage(err)}；图片请求未确认成功。失败、超时或网络中断时计费和结果可能未知，未自动重试。请核对图片库、任务记录与服务商账单；确认需要新生成后，再手动点击图片生成按钮并确认收费。`
+        : `${errorMessage(err)}；请求未确认成功，请查看当前状态与任务记录后重试。`;
       await load().catch(() => undefined);
       setError(actionError);
     }
@@ -144,6 +161,7 @@ export default function AIContentEdit() {
     catch (err) { setError(errorMessage(err)); }
   };
   const refresh = () => {
+    if (lock.current || loading) return;
     if (dirty && !window.confirm('刷新将丢弃未保存修改，是否继续？')) return;
     setError(''); void load().catch(() => undefined);
   };
@@ -155,13 +173,62 @@ export default function AIContentEdit() {
     finally { lock.current = false; setBusy(''); }
   };
 
+  const generateLocalPrompt = () => {
+    if (lock.current || disabled || !canEdit || !form) return;
+    setError('');
+    setField('image_prompt', buildImagePrompt({ ...form, image_suggestions: content?.image_suggestions }));
+    setMessage('配图提示词已在本地生成，未调用任何AI或收费API，仅使用标题、摘要与图片建议的有限节选。请核对并先保存，再上传或调用图片API。');
+  };
+  const copyPrompt = async () => {
+    if (lock.current || disabled || !canEdit || !form?.image_prompt.trim()) return;
+    lock.current = true; setBusy('复制提示词'); setError(''); setMessage('');
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('浏览器不支持剪贴板');
+      await navigator.clipboard.writeText(form.image_prompt);
+      setMessage('提示词已复制。请在ChatGPT网页或App手动粘贴并生成，下载图片后返回上传；不会自动提交。');
+    } catch {
+      setError('复制失败：请在仍然可见的“图片生成Prompt”文本框中全选并手工复制。未自动提交到ChatGPT。');
+    } finally { lock.current = false; setBusy(''); }
+  };
+  const chooseImageFile = (file: File | null) => {
+    if (lock.current || disabled || !canEdit) return;
+    uploadedAsset.current = null; setHasUploadedAsset(false); setImageFile(null); setMessage(''); setError('');
+    if (!file) return;
+    const fileError = validateImageFile(file);
+    if (fileError) { setError(fileError); if (imageFileInput.current) imageFileInput.current.value = ''; return; }
+    setImageFile(file);
+  };
+  const uploadToLibrary = async () => {
+    if (lock.current || disabled || dirty || !canEdit || !content || !form || !imageFile) return;
+    const fileError = validateImageFile(imageFile);
+    if (fileError) { setError(fileError); return; }
+    lock.current = true; setBusy('上传并加入图片库'); setError(''); setMessage('');
+    try {
+      let asset = uploadedAsset.current?.file === imageFile ? uploadedAsset.current : null;
+      if (!asset) {
+        const result = await uploadImageAsset(imageFile);
+        asset = { file: imageFile, ...result };
+        uploadedAsset.current = asset; setHasUploadedAsset(true);
+      }
+      await aiContentApi.action(contentID, 'attach_image', content.version, {
+        url: asset.url, key: asset.key, source: imageSource, prompt: form.image_prompt.trim(), library_only: true,
+      });
+      uploadedAsset.current = null; setHasUploadedAsset(false); setImageFile(null);
+      if (imageFileInput.current) imageFileInput.current.value = '';
+      await load().catch(err => setError(`图片已加入图库，但刷新失败：${errorMessage(err)}。请刷新查看，不要重复上传。`));
+      setMessage('上传成功，已加入图片库，尚未选为封面。此步骤不修改封面、版本、审核或排期；请在图片库选择“选择为封面”，届时才会更新版本并要求重新审核。');
+    } catch (err) {
+      setError(`${errorMessage(err)}；图片未确认加入图库。${uploadedAsset.current ? '已保留本次上传的文件地址；重试“上传并加入图片库”仅重试关联，不会重复上传该文件到R2。请先刷新核对图片库。' : '上传未确认成功，请检查网络与R2配置。'}`);
+    } finally { lock.current = false; setBusy(''); }
+  };
+
   const warnings = stringList(content?.warnings);
   const actionDisabled = disabled || dirty;
   const englishMissing = form ? missingEnglishFields(form) : [];
   const approved = content?.status === 'approved' && content.reviewed_version === content.version && !!content.reviewed_by && missingEnglishFields(content).length === 0;
   const canEdit = !!content && !['published', 'archived', 'processing'].includes(content.status);
 
-  return <div className="min-w-0 w-full max-w-7xl space-y-6 p-4 [overflow-wrap:anywhere] sm:p-6 lg:p-8 [&_input]:min-w-0 [&_textarea]:min-w-0">
+  return <div className="min-w-0 w-full max-w-7xl space-y-6 p-4 [overflow-wrap:anywhere] sm:p-6 lg:p-8 [&_input]:min-w-0 [&_textarea]:min-w-0 [&_textarea]:text-base lg:[&_textarea]:text-sm [&_select]:text-base lg:[&_select]:text-sm">
     <div className="flex flex-wrap items-center justify-between gap-4"><div className="flex min-w-0 w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-1 sm:gap-4"><Link to="/admin/news"><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="ghost" size="sm"><ArrowLeft className="w-4 h-4 mr-2" />返回新闻管理</Button></Link><Link to="/admin/ai-content"><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="ghost" size="sm">返回运营中心</Button></Link><h1 className="min-w-0 w-full text-2xl font-bold text-industrial-dark sm:w-auto sm:text-3xl">AI素材详情 #{id}</h1></div><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={disabled} onClick={refresh}><RefreshCw className="w-4 h-4 mr-2" />刷新</Button></div>
     {error && <div role="alert" className="flex min-w-0 gap-2 p-4 rounded-lg bg-red-50 text-red-600"><AlertCircle className="w-5 h-5 shrink-0" />{error}</div>}
     {message && <div role="status" className="p-4 rounded-lg bg-green-50 text-green-700">{message}</div>}
@@ -187,13 +254,38 @@ export default function AIContentEdit() {
             <label className="block space-y-2"><span className="text-sm font-medium">SEO描述</span><Textarea value={form.seo_description} rows={2} onChange={e => setField('seo_description', e.target.value)} /></label>
           </CardContent></Card>
           <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 p-4 sm:p-6"><CardTitle className="min-w-0 text-xl leading-snug sm:text-2xl">文章正文</CardTitle><p className="text-sm text-secondary">纯文本编辑，用空行分隔段落。保存正文编辑必须重新审核。</p></CardHeader><CardContent className="min-w-0 space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">{([['content_zh', '中文正文'], ['content_en', '英文正文']] as const).map(([key, label]) => <label key={key} className="block space-y-2"><span className="text-sm font-medium">{label}</span><Textarea aria-label={label} value={form[key]} rows={12} className="font-mono text-sm" onChange={e => setField(key, e.target.value)} /></label>)}</CardContent></Card>
-          <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 p-4 sm:p-6"><CardTitle className="min-w-0 text-xl leading-snug sm:text-2xl">封面与图片Prompt</CardTitle><p className="text-sm text-secondary">手动上传复用原图片接口；封面修改后需保存并重新审核。</p></CardHeader><CardContent className="min-w-0 space-y-4 p-4 pt-0 sm:p-6 sm:pt-0"><div className="min-w-0 [&_input]:min-w-0 [&_input]:max-w-full [&_p]:[overflow-wrap:anywhere] [&>div>div:first-child]:flex-wrap [&>div>div:first-child>input:not([type=file])]:w-full [&>div>div:first-child>input:not([type=file])]:flex-none sm:[&>div>div:first-child]:flex-nowrap sm:[&>div>div:first-child>input:not([type=file])]:flex-1"><ImageUpload value={form.image} onChange={url => setField('image', url)} label="文章封面" /></div><label className="block space-y-2"><span className="text-sm font-medium">图片生成Prompt</span><Textarea value={form.image_prompt} rows={4} onChange={e => setField('image_prompt', e.target.value)} placeholder="填写图片主题、风格、构图与禁止出现的元素" /></label>{content.image_suggestions && <details className="text-sm"><summary className="cursor-pointer">AI图片建议</summary><pre className="whitespace-pre-wrap [overflow-wrap:anywhere] mt-2">{showJSON(content.image_suggestions)}</pre></details>}</CardContent></Card>
+          <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 p-4 sm:p-6"><CardTitle className="min-w-0 text-xl leading-snug sm:text-2xl">封面与图片Prompt</CardTitle><p className="text-sm text-secondary">支持以下两种配图通道，任选其一，不会关闭另一种。生成图片需人工核对并标注“概念示意，非公司实拍”。</p></CardHeader><CardContent className="min-w-0 space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
+            <div className="min-w-0 space-y-2"><p className="text-sm font-medium">文章封面</p>{form.image ? <><img src={form.image} alt="当前文章封面" className="aspect-[3/2] w-full max-w-md rounded-lg object-cover" /><Button type="button" className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" onClick={() => setField('image', '')}>清空封面</Button><p className="text-xs text-secondary">清空后须保存并重新审核；新封面请从图片库选择，不支持输入任意外部URL。</p></> : <p className="text-sm text-secondary">暂无封面，请上传加入图片库后选择，或使用API生成。</p>}</div>
+            <label className="block space-y-2"><span className="text-sm font-medium">图片生成Prompt</span><Textarea aria-label="图片生成Prompt" value={form.image_prompt} rows={8} onChange={e => setField('image_prompt', e.target.value)} placeholder="填写图片主题、风格、构图与禁止出现的元素" /></label>
+            {content.image_suggestions && <details className="text-sm"><summary className="cursor-pointer">AI图片建议</summary><pre className="whitespace-pre-wrap [overflow-wrap:anywhere] mt-2">{showJSON(content.image_suggestions)}</pre></details>}
+            <section aria-label="ChatGPT手工配图通道" className="min-w-0 space-y-3 rounded-lg border p-3 sm:p-4">
+              <h3 className="font-medium">通道一：ChatGPT网页 / App生图，下载后手工上传</h3>
+              <p className="text-sm text-secondary">不依赖图片API Key。本地生成提示词 → 核对、保存 → 复制到ChatGPT网页或App手动生图 → 下载PNG/JPG/WebP → 返回上传加入图库 → 选择封面并重新审核。不会自动向ChatGPT提交内容，不会发送原始Word或完整正文。</p>
+              <div className="flex flex-wrap gap-3"><Button type="button" className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" onClick={generateLocalPrompt}>生成配图提示词</Button><Button type="button" className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={!form.image_prompt.trim()} onClick={() => void copyPrompt()}>复制Prompt</Button><Button type="button" asChild className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline"><a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">打开ChatGPT（手工粘贴）</a></Button></div>
+              <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
+                <label className="min-w-0 space-y-2"><span className="text-sm font-medium">上传配图文件</span><Input ref={imageFileInput} type="file" aria-label="上传配图文件" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" disabled={actionDisabled} onChange={e => chooseImageFile(e.target.files?.[0] || null)} className="h-auto min-h-10 max-w-full" /></label>
+                <label className="min-w-0 space-y-2"><span className="text-sm font-medium">配图来源</span><select aria-label="配图来源" value={imageSource} disabled={actionDisabled} onChange={e => setImageSource(e.target.value as ManualImageSource)} className="block h-auto min-h-10 w-full min-w-0 max-w-full rounded-md border border-input bg-background px-3 py-2"><option value="chatgpt_manual">ChatGPT手工生成上传</option><option value="manual_upload">管理员实拍 / 其他手动上传</option></select></label>
+              </div>
+              <p className="text-sm text-secondary">仅支持PNG、JPG/JPEG、WebP，最大5MB。实拍来源也需管理员核实版权和真实性；标记来源不等于确认企业事实。</p>
+              {imageFile && <p className="text-sm [overflow-wrap:anywhere]">已选择：{imageFile.name}</p>}
+              {hasUploadedAsset && <p role="status" className="text-sm text-amber-800">本文件已上传，地址已保留；再次点击只重试图库关联。变更文件会清除缓存。</p>}
+              <Button type="button" className="h-auto min-h-10 max-w-full whitespace-normal" disabled={actionDisabled || !imageFile} onClick={() => void uploadToLibrary()}>{busy === '上传并加入图片库' ? '上传并关联中…' : '上传并加入图片库'}</Button>
+              <p className="text-sm text-secondary">先保存所有修改再上传。加入图库不会设置封面或改变审核/排期；在图库选为封面时才更新版本、取消原审核与排期。</p>
+            </section>
+          </CardContent></Card>
           <Button type="submit" disabled={disabled || !dirty || !canEdit} className="h-auto min-h-10 max-w-full whitespace-normal gap-2"><Save className="w-4 h-4" />{busy === '保存' ? '保存中…' : '保存内容（重新审核）'}</Button>
         </fieldset>
       </form>
+      <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 p-4 sm:p-6"><CardTitle className="min-w-0 text-xl leading-snug sm:text-2xl">通道二：图片API后台生成</CardTitle></CardHeader><CardContent className="min-w-0 space-y-3 p-4 pt-0 sm:p-6 sm:pt-0">
+        <p className="text-sm text-secondary">支持火山引擎Seedream、OpenAI Images或兼容图片服务。切换火山引擎时，在运营配置选择“火山引擎Seedream预设”，并在Cloudflare服务端将AI_IMAGE_API_KEY换为火山密钥，不改文本服务密钥。API按所选服务商单独收费；ChatGPT手工通道无需此配置，始终可选。</p>
+        <p className="text-sm text-secondary">火山通道按文章Prompt生成单张图片，返回的临时链接会立即下载并转存R2。不会发送原始Word、参考图片或开启图层拆分；透明背景须选择PNG。</p>
+        <p className="text-sm text-amber-800">生成后自动设为封面、更新版本，原审核失效、排期取消；不会自动重试。失败、超时或网络中断时计费和结果可能未知，请先核对图片库、任务记录与服务商账单，再明确确认新生成。</p>
+        <Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={actionDisabled || !canEdit || !form.image_prompt.trim()} onClick={() => void runAction('image', { prompt: form.image_prompt.trim() })}>{detail.images.length ? '重新生成图片' : '生成图片'}</Button>
+        <p className="text-sm text-secondary">先保存内容或Prompt；服务端校验当前配置，未配置不会假成功，不以过期配置阻止手工上传。</p>
+      </CardContent></Card>
       <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 p-4 sm:p-6"><CardTitle className="min-w-0 text-xl leading-snug sm:text-2xl">AI整理与图片库</CardTitle></CardHeader><CardContent className="min-w-0 space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
-        <div className="flex flex-wrap gap-3"><Button className="h-auto min-h-10 max-w-full whitespace-normal" disabled={actionDisabled || !canEdit} onClick={() => void runAction('process')}>AI整理文章</Button><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={actionDisabled || !canEdit || !form.title_zh.trim() || !form.content_zh.trim()} onClick={() => void runAction('translate')}>一键翻译英文</Button><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={actionDisabled || !canEdit || !form.image_prompt.trim()} onClick={() => void runAction('image', { prompt: form.image_prompt.trim() })}>{detail.images.length ? '重新生成图片' : '生成图片'}</Button><p className="text-sm text-secondary self-center">先保存内容或Prompt再调用AI；未配置服务不会假成功。</p></div>
-        {detail.images.length === 0 ? <p className="text-sm text-secondary">图片库暂无记录，可生成或手动上传封面。</p> : <div className="grid min-w-0 grid-cols-1 gap-4 min-[375px]:grid-cols-2 xl:grid-cols-4">{detail.images.map(image => <div key={image.id} className="min-w-0 border rounded-lg p-3 space-y-2"><img src={image.url} alt={image.prompt || '图库图片'} className="h-32 w-full object-cover rounded" /><p className="text-xs text-secondary line-clamp-3">{image.prompt || '图片'} · {beijingTime(image.created_at)}</p><Button className="h-auto min-h-10 max-w-full whitespace-normal" size="sm" variant="outline" disabled={actionDisabled || !canEdit || image.url === content.image} onClick={() => void runAction('attach_image', { url: image.url, ...((image.key || image.r2_key) ? { key: image.key || image.r2_key } : {}) })}>{image.url === content.image ? '当前封面' : '选择为封面'}</Button></div>)}</div>}
+        <div className="flex flex-wrap gap-3"><Button className="h-auto min-h-10 max-w-full whitespace-normal" disabled={actionDisabled || !canEdit} onClick={() => void runAction('process')}>AI整理文章</Button><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={actionDisabled || !canEdit || !form.title_zh.trim() || !form.content_zh.trim()} onClick={() => void runAction('translate')}>一键翻译英文</Button><p className="text-sm text-secondary self-center">先保存内容或Prompt再调用AI；未配置服务不会假成功。</p></div>
+        {detail.images.length === 0 ? <p className="text-sm text-secondary">图片库暂无记录，可通过任一通道加入图片。</p> : <div className="grid min-w-0 grid-cols-1 gap-4 min-[375px]:grid-cols-2 xl:grid-cols-4">{detail.images.map(image => <div key={image.id} className="min-w-0 border rounded-lg p-3 space-y-2"><img src={image.url} alt={`图库配图 #${image.id}`} className="h-32 w-full object-cover rounded" /><p className="text-xs text-secondary">来源：{imageSourceLabel(image.source)}</p><p className="text-xs text-secondary">模型：{imageModelLabel(image.model)}</p>{image.uploaded_by && <p className="text-xs text-secondary">上传人：{image.uploaded_by}</p>}<p className="text-xs text-secondary">{beijingTime(image.created_at)}</p><details className="text-sm"><summary className="cursor-pointer">查看图片Prompt</summary><p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{image.prompt || '未记录Prompt'}</p></details><Button className="h-auto min-h-10 max-w-full whitespace-normal" size="sm" variant="outline" disabled={actionDisabled || !canEdit || image.url === content.image} onClick={() => void runAction('attach_image', { image_id: image.id })}>{image.url === content.image ? '当前封面' : '选择为封面'}</Button></div>)}</div>}
         {content.internal_links && <details className="text-sm"><summary className="cursor-pointer">建议内部链接</summary><pre className="whitespace-pre-wrap [overflow-wrap:anywhere] mt-2">{showJSON(content.internal_links)}</pre></details>}
       </CardContent></Card>
       <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 p-4 sm:p-6"><CardTitle className="min-w-0 text-xl leading-snug sm:text-2xl">人工审核与警告确认</CardTitle></CardHeader><CardContent className="min-w-0 space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">

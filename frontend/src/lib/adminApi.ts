@@ -53,13 +53,18 @@ export async function login(username: string, password: string) {
 
 // 图片上传
 export async function uploadImage(file: File): Promise<string> {
+  return (await uploadImageAsset(file)).url;
+}
+
+// AI 图片库需要同时保存 URL 与 R2 key，避免只改封面而丢失图片记录。
+export async function uploadImageAsset(file: File): Promise<{ url: string; key: string }> {
   const formData = new FormData();
   formData.append('file', file);
-  const data = await request<{ url: string }>('/api/admin/upload', {
+  const data = await request<{ url: string; key: string }>('/api/admin/upload', {
     method: 'POST',
     body: formData,
   });
-  return data.url;
+  return data;
 }
 
 // 新闻 API

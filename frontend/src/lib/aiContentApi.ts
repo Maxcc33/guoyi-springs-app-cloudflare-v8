@@ -38,7 +38,10 @@ export interface AISchedule {
 export interface AILog {
   id: number; content_id: number; status: string; message: string; attempt?: number; created_at: string;
 }
-export interface AIImage { id: number; url: string; prompt?: string; created_at: string; key?: string; r2_key?: string }
+export interface AIImage {
+  id: number; url: string; prompt?: string; created_at: string; key?: string; r2_key?: string;
+  source?: 'chatgpt_manual' | 'manual_upload' | 'api' | 'legacy'; model?: string; uploaded_by?: string;
+}
 export interface AIDetail {
   content: AIContent; source: AISource | null; tasks: AITask[]; reviews: AIReview[];
   schedules: AISchedule[]; logs: AILog[]; images: AIImage[];
@@ -47,6 +50,12 @@ export interface AIFact { id: number; statement: string; confirmed?: boolean | n
 export interface AIConfig {
   text_configured: boolean; image_configured: boolean; text_model: string; image_model: string;
   text_base_url: string; image_base_url: string;
+  image_adapter?: 'compatible' | 'openai' | 'volcengine';
+  image_size?: 'auto' | '1024x1024' | '1536x1024' | '1024x1536' | '1K' | '1.5K' | '2K';
+  image_quality?: 'auto' | 'low' | 'medium' | 'high';
+  image_format?: 'png' | 'jpeg' | 'webp';
+  image_background?: 'auto' | 'opaque' | 'transparent';
+  image_watermark?: boolean;
   image_config_missing?: string[];
   source_configured?: boolean;
   r2_configured?: boolean;
@@ -104,6 +113,12 @@ export const aiContentApi = {
   saveConfig: (config: AIConfig) => request('/config', { method: 'PUT', body: JSON.stringify({
     text_model: config.text_model, image_model: config.image_model,
     text_base_url: config.text_base_url, image_base_url: config.image_base_url, schedule: config.schedule,
+    ...(config.image_adapter !== undefined ? { image_adapter: config.image_adapter } : {}),
+    ...(config.image_size !== undefined ? { image_size: config.image_size } : {}),
+    ...(config.image_quality !== undefined ? { image_quality: config.image_quality } : {}),
+    ...(config.image_format !== undefined ? { image_format: config.image_format } : {}),
+    ...(config.image_background !== undefined ? { image_background: config.image_background } : {}),
+    ...(config.image_watermark !== undefined ? { image_watermark: config.image_watermark } : {}),
   }) }),
   logs: () => request<{ list: AILog[] }>('/logs'),
   importFile: (file: File, onProgress: (percent: number) => void) => new Promise<AIImportResult>((resolve, reject) => {
