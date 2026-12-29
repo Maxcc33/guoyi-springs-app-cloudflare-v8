@@ -57,35 +57,35 @@ export default function NewsList() {
   };
   const totalPages = Math.ceil(total / limit);
 
-  return <div className="p-8">
-    <div className="flex items-center justify-between mb-8">
-      <div><h1 className="text-3xl font-bold text-industrial-dark">新闻管理</h1><p className="text-secondary mt-1">共 {total} 篇文章</p></div>
-      <Link to="/admin/news/new"><Button className="bg-primary hover:bg-primary-hover gap-2"><Plus className="w-4 h-4" /> 发布新文章</Button></Link>
+  return <div className="min-w-0 w-full p-4 sm:p-6 lg:p-8">
+    <div className="flex flex-col items-start gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between mb-6 sm:mb-8">
+      <div className="min-w-0"><h1 className="text-2xl sm:text-3xl font-bold text-industrial-dark break-words">新闻管理</h1><p className="text-secondary mt-1">共 {total} 篇文章</p></div>
+      <Link to="/admin/news/new" className="max-w-full"><Button className="h-11 sm:h-10 bg-primary hover:bg-primary-hover gap-2"><Plus className="w-4 h-4" /> 发布新文章</Button></Link>
     </div>
-    <p className="text-sm text-secondary mb-4">点击文章标题或编辑按钮进入编辑。AI文章在运营详情中修改；已发布稿先确认撤回，再编辑并重新审核。删除AI文章会下架并归档，不丢失原件。</p>
-    {error && <div role="alert" className="flex items-center gap-2 text-red-600 bg-red-50 p-4 rounded-lg mb-6"><AlertCircle className="w-5 h-5" /> {error}</div>}
-    {message && <p role="status" className="text-green-700 bg-green-50 p-4 rounded-lg mb-6">{message}</p>}
-    <Card className="border-none shadow-sm"><CardContent className="p-0">
+    <p className="text-sm text-secondary mb-4 break-words">点击文章标题或编辑按钮进入编辑。AI文章在运营详情中修改；已发布稿先确认撤回，再编辑并重新审核。删除AI文章会下架并归档，不丢失原件。</p>
+    {error && <div role="alert" className="flex items-start gap-2 text-red-600 bg-red-50 p-4 rounded-lg mb-6"><AlertCircle className="w-5 h-5 shrink-0" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span></div>}
+    {message && <p role="status" className="text-green-700 bg-green-50 p-4 rounded-lg mb-6 [overflow-wrap:anywhere]">{message}</p>}
+    <Card className="min-w-0 border-none shadow-sm"><CardContent className="p-0">
       {loading ? <div className="flex justify-center py-20"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary" /></div> : list.length === 0 ?
-        <div className="text-center py-20"><p className="text-secondary mb-4">暂无文章</p><Link to="/admin/news/new"><Button className="bg-primary hover:bg-primary-hover gap-2"><Plus className="w-4 h-4" /> 发布第一篇文章</Button></Link></div> :
-        <div className="divide-y">{list.map(item => <div key={item.id} className="flex items-center gap-4 p-4 hover:bg-gray-50 transition-colors">
-          {item.image && <img src={item.image} alt={item.title_zh} className="w-16 h-12 object-cover rounded-lg flex-shrink-0" />}
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 mb-1"><span className={`text-xs px-2 py-0.5 rounded-full ${item.published ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>{item.published ? '已发布' : '草稿'}</span>
-              {item.category_zh && <span className="text-xs px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full">{item.category_zh}</span>}
-              {item.ai_content_id && <Link className="text-xs text-primary underline" to={`/admin/ai-content/${item.ai_content_id}`}>AI运营管理 #{item.ai_content_id}</Link>}
+        <div className="text-center py-20"><p className="text-secondary mb-4">暂无文章</p><Link to="/admin/news/new"><Button className="h-11 sm:h-10 bg-primary hover:bg-primary-hover gap-2"><Plus className="w-4 h-4" /> 发布第一篇文章</Button></Link></div> :
+        <div className="divide-y">{list.map(item => <div key={item.id} className="flex min-w-0 flex-col items-stretch md:flex-row md:items-center gap-4 p-4 hover:bg-gray-50 transition-colors">
+          {item.image && <img src={item.image} alt={item.title_zh} className="w-full max-w-xs h-32 md:w-16 md:h-12 object-cover rounded-lg shrink-0" />}
+          <div className="flex-1 min-w-0 w-full md:w-auto">
+            <div className="flex flex-wrap items-center gap-2 mb-1"><span className={`shrink-0 text-xs px-2 py-0.5 rounded-full ${item.published ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>{item.published ? '已发布' : '草稿'}</span>
+              {item.category_zh && <span className="max-w-full text-xs px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full [overflow-wrap:anywhere]">{item.category_zh}</span>}
+              {item.ai_content_id && <Link className="max-w-full text-xs text-primary underline break-words" to={`/admin/ai-content/${item.ai_content_id}`}>AI运营管理 #{item.ai_content_id}</Link>}
             </div>
-            <Link to={`/admin/news/${item.id}`} className="block font-medium text-industrial-dark truncate hover:text-primary hover:underline">{item.title_zh}</Link>
-            {item.summary_zh && <p className="text-sm text-secondary truncate mt-0.5">{item.summary_zh}</p>}
+            <Link to={`/admin/news/${item.id}`} className="block font-medium text-industrial-dark [overflow-wrap:anywhere] md:truncate hover:text-primary hover:underline">{item.title_zh}</Link>
+            {item.summary_zh && <p className="text-sm text-secondary line-clamp-2 md:line-clamp-none md:truncate [overflow-wrap:anywhere] mt-0.5">{item.summary_zh}</p>}
             <p className="text-xs text-gray-400 mt-1">{item.created_at?.slice(0, 10)}</p>
           </div>
-          <div className="flex items-center gap-2 flex-shrink-0">
-            <Button variant="ghost" size="sm" onClick={() => void handleTogglePublish(item)} disabled={busy !== null || !!item.ai_content_id} aria-label={`${item.published ? '设为草稿' : '发布'}：${item.title_zh}`} title={item.ai_content_id ? '点击编辑，在运营详情撤回修改或重新审核发布' : item.published ? '设为草稿' : '发布'} className="text-gray-500 hover:text-primary">{item.published ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}</Button>
-            <Button asChild variant="ghost" size="sm" className="text-gray-500 hover:text-primary"><Link to={`/admin/news/${item.id}`} aria-label={`编辑：${item.title_zh}`} title="编辑文章"><Edit className="w-4 h-4" /></Link></Button>
-            <Button variant="ghost" size="sm" onClick={() => void handleDelete(item)} disabled={busy !== null} aria-label={`删除：${item.title_zh}`} title={item.ai_content_id ? '删除并下架，保留原件与历史记录' : '删除文章'} className="text-gray-500 hover:text-red-500"><Trash2 className="w-4 h-4" /></Button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button variant="ghost" size="sm" onClick={() => void handleTogglePublish(item)} disabled={busy !== null || !!item.ai_content_id} aria-label={`${item.published ? '设为草稿' : '发布'}：${item.title_zh}`} title={item.ai_content_id ? '点击编辑，在运营详情撤回修改或重新审核发布' : item.published ? '设为草稿' : '发布'} className="h-11 min-w-11 md:h-9 md:min-w-0 text-gray-500 hover:text-primary">{item.published ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}</Button>
+            <Button asChild variant="ghost" size="sm" className="h-11 min-w-11 md:h-9 md:min-w-0 text-gray-500 hover:text-primary"><Link to={`/admin/news/${item.id}`} aria-label={`编辑：${item.title_zh}`} title="编辑文章"><Edit className="w-4 h-4" /></Link></Button>
+            <Button variant="ghost" size="sm" onClick={() => void handleDelete(item)} disabled={busy !== null} aria-label={`删除：${item.title_zh}`} title={item.ai_content_id ? '删除并下架，保留原件与历史记录' : '删除文章'} className="h-11 min-w-11 md:h-9 md:min-w-0 text-gray-500 hover:text-red-500"><Trash2 className="w-4 h-4" /></Button>
           </div>
         </div>)}</div>}
     </CardContent></Card>
-    {totalPages > 1 && <div className="flex justify-center gap-2 mt-6"><Button variant="outline" disabled={page <= 1 || busy !== null} onClick={() => setPage(p => p - 1)}>上一页</Button><span className="flex items-center px-4 text-sm text-secondary">{page} / {totalPages}</span><Button variant="outline" disabled={page >= totalPages || busy !== null} onClick={() => setPage(p => p + 1)}>下一页</Button></div>}
+    {totalPages > 1 && <div className="flex flex-wrap justify-center gap-2 mt-6"><Button variant="outline" className="h-11 sm:h-10" disabled={page <= 1 || busy !== null} onClick={() => setPage(p => p - 1)}>上一页</Button><span className="flex items-center px-2 sm:px-4 text-sm text-secondary">{page} / {totalPages}</span><Button variant="outline" className="h-11 sm:h-10" disabled={page >= totalPages || busy !== null} onClick={() => setPage(p => p + 1)}>下一页</Button></div>}
   </div>;
 }

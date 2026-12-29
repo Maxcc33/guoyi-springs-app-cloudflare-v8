@@ -31,24 +31,24 @@ export default function Dashboard() {
   ];
 
   return (
-    <div className="p-8">
+    <div className="min-w-0 p-4 sm:p-6 lg:p-8">
       <div className="mb-8">
-        <h1 className="text-3xl font-bold text-industrial-dark">仪表盘</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold text-industrial-dark">仪表盘</h1>
         <p className="text-secondary mt-1">欢迎回来，这里是您的网站内容概览</p>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-6 mb-8">
         {statCards.map((card) => (
-          <Link key={card.title} to={card.link}>
+          <Link key={card.title} to={card.link} className="min-w-0">
             <Card className="hover:shadow-lg transition-shadow cursor-pointer border-none">
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between">
-                  <div>
+              <CardContent className="p-5 lg:p-6">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
                     <p className="text-sm text-secondary mb-1">{card.title}</p>
                     <p className="text-4xl font-bold text-industrial-dark">{card.value}</p>
                   </div>
-                  <div className={`w-14 h-14 bg-gradient-to-br ${card.color} rounded-xl flex items-center justify-center`}>
+                  <div className={`w-12 h-12 lg:w-14 lg:h-14 shrink-0 bg-gradient-to-br ${card.color} rounded-xl flex items-center justify-center`}>
                     <card.icon className="w-7 h-7 text-white" />
                   </div>
                 </div>
@@ -59,8 +59,8 @@ export default function Dashboard() {
       </div>
 
       {/* Quick Actions */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-        <Card className="border-none">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-6 mb-8">
+        <Card className="min-w-0 border-none">
           <CardHeader>
             <CardTitle className="text-lg">快速操作</CardTitle>
           </CardHeader>
@@ -83,8 +83,8 @@ export default function Dashboard() {
           </CardContent>
         </Card>
 
-        <Card className="border-none">
-          <CardHeader className="flex flex-row items-center justify-between">
+        <Card className="min-w-0 border-none">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
             <CardTitle className="text-lg">最近文章</CardTitle>
             <Link to="/admin/news" className="text-sm text-primary hover:underline flex items-center gap-1">
               查看全部 <ArrowRight className="w-3 h-3" />
@@ -101,7 +101,7 @@ export default function Dashboard() {
                       <p className="text-sm font-medium text-industrial-dark truncate">{news.title_zh}</p>
                       <p className="text-xs text-secondary">{news.created_at?.slice(0, 10)}</p>
                     </div>
-                    <span className={`ml-2 text-xs px-2 py-1 rounded-full ${news.published ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+                    <span className={`ml-2 shrink-0 text-xs px-2 py-1 rounded-full ${news.published ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
                       {news.published ? '已发布' : '草稿'}
                     </span>
                   </div>
