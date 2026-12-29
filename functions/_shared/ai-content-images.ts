@@ -108,7 +108,9 @@ function scrubSnapshot(value: string, env: AIContentEnv): string {
   return value;
 }
 function imageRequestConfig(config: ServiceConfig) {
-  return { image_model: config.image_model, image_base_url: config.image_base_url, image_adapter: config.image_adapter || "compatible", image_size: config.image_size || "auto", image_quality: config.image_quality || "auto", image_format: config.image_format || "png" };
+  // Keep the exact legacy key order/defaults for previously completed requests.
+  // Seedream-specific flags must participate in the fingerprint, including false.
+  return { image_model: config.image_model, image_base_url: config.image_base_url, image_adapter: config.image_adapter || "compatible", image_size: config.image_size || "auto", image_quality: config.image_quality || "auto", image_format: config.image_format || "png", ...(config.image_adapter === "volcengine" ? { image_background: config.image_background || "auto", image_watermark: config.image_watermark ?? true } : {}) };
 }
 type ImageTaskRow = { id: number; content_id: number; version: number; status: string; input_snapshot: string; output_snapshot: string; error: string | null };
 const keyedTaskSQL = "SELECT * FROM ai_tasks WHERE type='image' AND json_valid(input_snapshot) AND json_extract(input_snapshot,'$.idempotency_key')=? ORDER BY id LIMIT 1";

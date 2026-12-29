@@ -268,3 +268,67 @@ describe('后台API生成的持久幂等和过期输出清理', () => {
     expect((await api(id, { action: 'image', version: 1, prompt: '测试', idempotency_key })).status).toBe(400); expect(spy).not.toHaveBeenCalled(); expect(tasks(id)).toHaveLength(0);
   });
 });
+
+describe('火山Seedream图片转存与持久任务集成', () => {
+  const config = { image_adapter: 'volcengine', image_base_url: 'https://ark.cn-beijing.volces.com/api/v3', image_model: 'doubao-seedream-5-5-261028', image_size: '2K', image_format: 'jpeg', image_background: 'opaque', image_watermark: true };
+  function configureVolcengine(overrides: Record<string, unknown> = {}) {
+    env.AI_IMAGE_API_KEY = 'synthetic-volcengine-secret';
+    db.sqlite.prepare('UPDATE ai_config SET config_json=? WHERE id=1').run(JSON.stringify({ ...config, ...overrides }));
+  }
+  function mockVolcengine() {
+    const signedURL = 'https://synthetic.tos-cn-beijing.volces.com/generated.png?signature=synthetic-expiring-signature';
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === `${config.image_base_url}/images/generations`) {
+        const body = JSON.parse(String(init?.body));
+        expect(body).toMatchObject({ model: config.image_model, size: '2K', response_format: 'url', stream: false });
+        expect(body).not.toHaveProperty('n'); expect(body).not.toHaveProperty('image'); expect(body).not.toHaveProperty('layer_decomposition');
+        return Response.json({ data: [{ url: signedURL }], usage: { generated_images: 1 } });
+      }
+      expect(String(input)).toBe(signedURL);
+      expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+      return new Response(png, { headers: { 'Content-Type': 'image/png' } });
+    });
+  }
+
+  it('官方临时URL只用于下载，R2封面和图库持久保存，同完成键重放不再调用', async () => {
+    configureVolcengine(); const spy = mockVolcengine(), id = fixture();
+    const body = { action: 'image', version: 1, prompt: '横向弹簧结构概念图', idempotency_key: 'volcengine_r2_key' };
+    const response = await api(id, body); expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result.url).toMatch(/^https:\/\/media\.example\.com\/cms\/ai-content\//);
+    expect(result.key).toMatch(/\.png$/); // Requested JPEG does not override actual PNG bytes.
+    expect(r2.objects.has(result.key)).toBe(true); expect(images(id)).toHaveLength(1);
+    expect(row(id)).toMatchObject({ image: result.url, status: 'draft', version: 2, reviewed_version: null, scheduled_at: null });
+    expect(JSON.parse(images(id)[0].prompt)).toMatchObject({ source: 'api', model: config.image_model });
+    expect(JSON.parse(tasks(id)[0].output_snapshot)).toMatchObject({ adapter: 'volcengine', parameters: { background: 'opaque', watermark: true }, usage: { generated_images: 1 } });
+    expect(JSON.stringify(tasks(id))).not.toContain('synthetic-expiring-signature');
+    expect(JSON.stringify(tasks(id))).not.toContain(env.AI_IMAGE_API_KEY);
+    expect((await api(id, body)).status).toBe(200); expect(spy).toHaveBeenCalledTimes(2);
+    expect(tasks(id)).toHaveLength(1); expect(images(id)).toHaveLength(1);
+  });
+
+  it.each([{ image_background: 'auto' }, { image_watermark: false }])('同键火山配置%j变化不得重放或再次调用', async override => {
+    configureVolcengine(); const spy = mockVolcengine(), id = fixture();
+    const body = { action: 'image', version: 1, prompt: '火山配置指纹', idempotency_key: 'volcengine_flags_key' };
+    expect((await api(id, body)).status).toBe(200);
+    configureVolcengine(override);
+    expect((await api(id, body)).status).toBe(409); expect(spy).toHaveBeenCalledTimes(2);
+    expect(tasks(id)).toHaveLength(1);
+  });
+
+  it('HTTP200业务错误保存失败任务而不创建R2对象，同键不重试', async () => {
+    configureVolcengine(); const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: { code: 'ModelNotOpen', message: `synthetic ${env.AI_IMAGE_API_KEY}` } }));
+    const id = fixture(), body = { action: 'image', version: 1, prompt: '火山业务错误', idempotency_key: 'volcengine_failed_key' };
+    const first = await api(id, body); expect(first.status).toBe(502); expect(await first.text()).toContain('开通');
+    expect(tasks(id)[0].status).toBe('failed'); expect(row(id).status).toBe('failed'); expect(r2.objects.size).toBe(0); expect(images(id)).toHaveLength(0);
+    expect(JSON.stringify(tasks(id))).not.toContain(env.AI_IMAGE_API_KEY);
+    expect((await api(id, body)).status).toBe(409); expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('火山地址配置错误时不发送密钥，也不生成图片', async () => {
+    configureVolcengine({ image_base_url: 'https://untrusted.example.com/api/v3' });
+    const spy = mockImage(), id = fixture();
+    expect((await api(id, { action: 'image', version: 1, prompt: '错误地址', idempotency_key: 'volcengine_base_key' })).status).toBe(503);
+    expect(spy).not.toHaveBeenCalled(); expect(images(id)).toHaveLength(0);
+  });
+});

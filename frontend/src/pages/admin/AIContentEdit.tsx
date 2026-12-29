@@ -277,7 +277,8 @@ export default function AIContentEdit() {
         </fieldset>
       </form>
       <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 p-4 sm:p-6"><CardTitle className="min-w-0 text-xl leading-snug sm:text-2xl">通道二：图片API后台生成</CardTitle></CardHeader><CardContent className="min-w-0 space-y-3 p-4 pt-0 sm:p-6 sm:pt-0">
-        <p className="text-sm text-secondary">支持OpenAI Images或兼容图片服务。需独立的服务端AI_IMAGE_API_KEY与账号实际支持的图片模型，ChatGPT会员不能替代API Key，API单独收费。手工通道无需此配置，始终可选。</p>
+        <p className="text-sm text-secondary">支持火山引擎Seedream、OpenAI Images或兼容图片服务。切换火山引擎时，在运营配置选择“火山引擎Seedream预设”，并在Cloudflare服务端将AI_IMAGE_API_KEY换为火山密钥，不改文本服务密钥。API按所选服务商单独收费；ChatGPT手工通道无需此配置，始终可选。</p>
+        <p className="text-sm text-secondary">火山通道按文章Prompt生成单张图片，返回的临时链接会立即下载并转存R2。不会发送原始Word、参考图片或开启图层拆分；透明背景须选择PNG。</p>
         <p className="text-sm text-amber-800">生成后自动设为封面、更新版本，原审核失效、排期取消；不会自动重试。失败、超时或网络中断时计费和结果可能未知，请先核对图片库、任务记录与服务商账单，再明确确认新生成。</p>
         <Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={actionDisabled || !canEdit || !form.image_prompt.trim()} onClick={() => void runAction('image', { prompt: form.image_prompt.trim() })}>{detail.images.length ? '重新生成图片' : '生成图片'}</Button>
         <p className="text-sm text-secondary">先保存内容或Prompt；服务端校验当前配置，未配置不会假成功，不以过期配置阻止手工上传。</p>

@@ -50,10 +50,12 @@ export interface AIFact { id: number; statement: string; confirmed?: boolean | n
 export interface AIConfig {
   text_configured: boolean; image_configured: boolean; text_model: string; image_model: string;
   text_base_url: string; image_base_url: string;
-  image_adapter?: 'compatible' | 'openai';
-  image_size?: 'auto' | '1024x1024' | '1536x1024' | '1024x1536';
+  image_adapter?: 'compatible' | 'openai' | 'volcengine';
+  image_size?: 'auto' | '1024x1024' | '1536x1024' | '1024x1536' | '1K' | '1.5K' | '2K';
   image_quality?: 'auto' | 'low' | 'medium' | 'high';
   image_format?: 'png' | 'jpeg' | 'webp';
+  image_background?: 'auto' | 'opaque' | 'transparent';
+  image_watermark?: boolean;
   image_config_missing?: string[];
   source_configured?: boolean;
   r2_configured?: boolean;
@@ -115,6 +117,8 @@ export const aiContentApi = {
     ...(config.image_size !== undefined ? { image_size: config.image_size } : {}),
     ...(config.image_quality !== undefined ? { image_quality: config.image_quality } : {}),
     ...(config.image_format !== undefined ? { image_format: config.image_format } : {}),
+    ...(config.image_background !== undefined ? { image_background: config.image_background } : {}),
+    ...(config.image_watermark !== undefined ? { image_watermark: config.image_watermark } : {}),
   }) }),
   logs: () => request<{ list: AILog[] }>('/logs'),
   importFile: (file: File, onProgress: (percent: number) => void) => new Promise<AIImportResult>((resolve, reject) => {

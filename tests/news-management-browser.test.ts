@@ -48,6 +48,13 @@ describe.skipIf(!enabled)('News management and image generation browser acceptan
       else response = Response.json({ list: [] });
       await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
     });
+    // Keep this acceptance test hermetic like the responsive/image suites:
+    // third-party assets must neither delay page load nor reach a live service.
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.pathname.startsWith('/api/') || url.origin === 'http://127.0.0.1:3000') return route.fallback();
+      return route.abort();
+    });
     await page.goto('http://127.0.0.1:3000/admin/news');
     await page.getByRole('link', { name: '普通浏览器旧文章', exact: true }).click();
     await browserExpect(page.getByRole('heading', { name: '编辑文章', exact: true })).toBeVisible();

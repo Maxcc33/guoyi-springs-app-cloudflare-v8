@@ -180,6 +180,134 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     await assertFits(page); await context.close();
   }, 60000);
 
+  it('only prefills the Seedream preset, preserves text/facts/schedule, and persists non-secret transparent PNG settings after refresh on mobile', async () => {
+    const initial = {
+      text_model: 'synthetic-text-model', text_base_url: 'https://text.example.com/v1',
+      image_model: 'synthetic-existing-image-model', image_base_url: 'https://image.example.com/v1',
+      image_adapter: 'compatible', image_size: 'auto', image_quality: 'high', image_format: 'webp',
+      schedule: { weekdays: [2, 4], time: '11:35', timezone: 'Asia/Shanghai', enabled: false },
+    };
+    env.AI_IMAGE_API_KEY = 'synthetic-volcengine-browser-key';
+    db.sqlite.prepare('UPDATE ai_config SET config_json=? WHERE id=1').run(JSON.stringify(initial));
+    db.sqlite.prepare('INSERT INTO ai_facts(statement,confirmed,confirmed_by) VALUES(?,1,?)').run('Synthetic confirmed fact only', 'browser-fixture');
+    const factsBefore = db.sqlite.prepare('SELECT * FROM ai_facts').all();
+    const spy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('settings must never generate or call an AI provider'));
+    const { context, page } = await pageFor(320);
+    const errors: string[] = [], saves: Record<string, unknown>[] = [], actions: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (path === '/api/admin/ai-content/config' && request.method() === 'PUT') saves.push(request.postDataJSON());
+      if (path.endsWith('/action')) actions.push(path);
+    });
+    await page.goto(`${base}/admin/ai-content?tab=settings`);
+    await browserExpect(page.getByRole('button', { name: '火山引擎Seedream预设', exact: true })).toBeVisible();
+
+    // Adapter selection normalizes legacy auto/WebP but never guesses a model/address.
+    await page.getByLabel('图片API适配模式', { exact: true }).selectOption('volcengine');
+    await browserExpect(page.getByLabel('图片尺寸', { exact: true })).toHaveValue('2K');
+    await browserExpect(page.getByLabel('图片输出格式', { exact: true })).toHaveValue('jpeg');
+    await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue(initial.image_model);
+    await browserExpect(page.getByLabel('图片API地址', { exact: true })).toHaveValue(initial.image_base_url);
+    await page.getByRole('button', { name: '火山引擎Seedream预设', exact: true }).click();
+    await browserExpect(page.getByRole('status')).toContainText('尚未保存或调用API');
+    await browserExpect(page.getByRole('status')).toContainText('用户指定');
+    await browserExpect(page.getByLabel('图片API地址', { exact: true })).toHaveValue('https://ark.cn-beijing.volces.com/api/v3');
+    await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('doubao-seedream-5-5-261028');
+    await browserExpect(page.getByLabel('图片背景', { exact: true })).toHaveValue('opaque');
+    await browserExpect(page.getByLabel('图片水印', { exact: true })).toBeChecked();
+    await browserExpect(page.getByLabel('图片质量', { exact: true })).toBeDisabled();
+    await browserExpect(page.getByLabel('文本模型', { exact: true })).toHaveValue(initial.text_model);
+    await browserExpect(page.getByLabel('文本API地址', { exact: true })).toHaveValue(initial.text_base_url);
+    await browserExpect(page.getByLabel('发布时间', { exact: true })).toHaveValue(initial.schedule.time);
+    await browserExpect(page.getByLabel('周二', { exact: true })).toBeChecked();
+    await browserExpect(page.getByLabel('周四', { exact: true })).toBeChecked();
+    await browserExpect(page.getByLabel('启用排期发布调度', { exact: false })).not.toBeChecked();
+    expect(JSON.parse(String(db.sqlite.prepare('SELECT config_json FROM ai_config WHERE id=1').get()?.config_json))).toEqual(initial);
+    expect(db.sqlite.prepare('SELECT * FROM ai_facts').all()).toEqual(factsBefore);
+    expect(saves).toEqual([]); expect(actions).toEqual([]); expect(spy).not.toHaveBeenCalled();
+
+    // OpenAI prefill must retain the Seedream name and reset all legal OpenAI output options.
+    await page.getByRole('button', { name: 'OpenAI Images预设', exact: true }).click();
+    await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('doubao-seedream-5-5-261028');
+    await browserExpect(page.getByLabel('图片尺寸', { exact: true })).toHaveValue('1536x1024');
+    await browserExpect(page.getByLabel('图片质量', { exact: true })).toHaveValue('medium');
+    await browserExpect(page.getByRole('status')).toContainText('请自行填写');
+    await browserExpect(page.getByLabel('图片背景', { exact: true })).toHaveCount(0);
+    await browserExpect(page.getByLabel('图片水印', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: '火山引擎Seedream预设', exact: true }).click();
+    await page.getByLabel('图片背景', { exact: true }).selectOption('transparent');
+    await browserExpect(page.getByLabel('图片输出格式', { exact: true })).toHaveValue('png');
+    await page.getByLabel('图片输出格式', { exact: true }).selectOption('jpeg');
+    await browserExpect(page.getByLabel('图片背景', { exact: true })).toHaveValue('opaque');
+    await page.getByLabel('图片背景', { exact: true }).selectOption('transparent');
+    await page.getByLabel('图片水印', { exact: true }).uncheck();
+    await assertFits(page);
+    for (const label of ['图片API适配模式', '图片尺寸', '图片输出格式', '图片背景']) {
+      expect(await page.getByLabel(label, { exact: true }).evaluate(element => getComputedStyle(element).fontSize)).toBe('16px');
+    }
+    await page.getByRole('button', { name: '保存非密钥配置', exact: true }).click();
+    await browserExpect(page.getByText('非密钥配置已保存；每篇文章仍需人工审核后排期。', { exact: true })).toBeVisible();
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toEqual({
+      text_model: initial.text_model, text_base_url: initial.text_base_url,
+      image_model: 'doubao-seedream-5-5-261028', image_base_url: 'https://ark.cn-beijing.volces.com/api/v3',
+      image_adapter: 'volcengine', image_size: '2K', image_quality: 'medium', image_format: 'png',
+      image_background: 'transparent', image_watermark: false, schedule: initial.schedule,
+    });
+    for (const field of ['AI_IMAGE_API_KEY', 'api_key', 'image_configured', 'text_configured', 'r2_configured', 'image_config_missing']) expect(saves[0]).not.toHaveProperty(field);
+    expect(JSON.stringify(saves)).not.toContain(env.AI_IMAGE_API_KEY);
+    const stored = JSON.parse(String(db.sqlite.prepare('SELECT config_json FROM ai_config WHERE id=1').get()?.config_json));
+    expect(stored).toMatchObject(saves[0]); expect(stored).not.toHaveProperty('AI_IMAGE_API_KEY');
+    expect(db.sqlite.prepare('SELECT * FROM ai_facts').all()).toEqual(factsBefore);
+    await page.reload();
+    await browserExpect(page.getByLabel('图片API适配模式', { exact: true })).toHaveValue('volcengine');
+    await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('doubao-seedream-5-5-261028');
+    await browserExpect(page.getByLabel('图片尺寸', { exact: true })).toHaveValue('2K');
+    await browserExpect(page.getByLabel('图片输出格式', { exact: true })).toHaveValue('png');
+    await browserExpect(page.getByLabel('图片背景', { exact: true })).toHaveValue('transparent');
+    await browserExpect(page.getByLabel('图片水印', { exact: true })).not.toBeChecked();
+    await browserExpect(page.getByLabel('文本模型', { exact: true })).toHaveValue(initial.text_model);
+    await browserExpect(page.getByLabel('发布时间', { exact: true })).toHaveValue(initial.schedule.time);
+    await browserExpect(page.getByLabel('启用排期发布调度', { exact: false })).not.toBeChecked();
+    expect(await page.locator('body').textContent()).not.toContain(env.AI_IMAGE_API_KEY);
+    expect(actions).toEqual([]); expect(spy).not.toHaveBeenCalled(); expect(errors).toEqual([]);
+    await assertFits(page); await context.close();
+  }, 120000);
+
+  it('runs Seedream once from the article UI, downloads its temporary URL to R2 and requires a new human review', async () => {
+    env.AI_IMAGE_API_KEY = 'synthetic-volcengine-browser-key';
+    const model = 'doubao-seedream-5-5-261028';
+    const root = 'https://ark.cn-beijing.volces.com/api/v3';
+    const signedURL = 'https://synthetic.tos-cn-beijing.volces.com/browser.png?signature=synthetic-browser-signature';
+    db.sqlite.prepare('UPDATE ai_config SET config_json=? WHERE id=1').run(JSON.stringify({ image_adapter: 'volcengine', image_model: model, image_base_url: root, image_size: '2K', image_format: 'jpeg', image_background: 'opaque', image_watermark: true }));
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === `${root}/images/generations`) return Response.json({ data: [{ url: signedURL }], usage: { generated_images: 1 } });
+      expect(String(input)).toBe(signedURL); expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+      return new Response(new Uint8Array(Buffer.from(png, 'base64')), { headers: { 'Content-Type': 'image/png' } });
+    });
+    const { context, page } = await pageFor(); await openDetail(page);
+    await page.getByRole('button', { name: '生成图片', exact: true }).click();
+    await browserExpect(page.getByText('当前版本 v2 · 审核版本 无')).toBeVisible();
+    await browserExpect(page.getByRole('button', { name: '重新生成图片', exact: true })).toBeVisible();
+    expect(spy).toHaveBeenCalledTimes(2);
+    const payload = JSON.parse(String(spy.mock.calls[0][1]?.body));
+    expect(payload).toMatchObject({ model, size: '2K', response_format: 'url', output_format: 'jpeg', background: 'opaque', stream: false, watermark: true });
+    for (const field of ['n', 'quality', 'output_compression', 'image', 'layer_decomposition']) expect(payload).not.toHaveProperty(field);
+    const row: any = db.sqlite.prepare('SELECT * FROM ai_contents WHERE id=?').get(contentId);
+    const image: any = db.sqlite.prepare('SELECT * FROM ai_images WHERE content_id=?').get(contentId);
+    expect(row.status).toBe('draft'); expect(row.reviewed_version).toBeNull(); expect(row.scheduled_at).toBeNull();
+    expect(image.url).toMatch(/^https:\/\/media\.example\.com\/cms\/ai-content\//);
+    expect(row.image).toBe(image.url); expect(env.R2.objects.has(image.r2_key)).toBe(true);
+    expect(JSON.parse(image.prompt)).toMatchObject({ source: 'api', model });
+    const task: any = db.sqlite.prepare('SELECT * FROM ai_tasks WHERE content_id=?').get(contentId);
+    expect(task.status).toBe('completed'); expect(task.output_snapshot).toContain('volcengine');
+    expect(task.input_snapshot + task.output_snapshot).not.toContain(env.AI_IMAGE_API_KEY);
+    expect(task.input_snapshot + task.output_snapshot).not.toContain('synthetic-browser-signature');
+    await browserExpect(page.getByRole('button', { name: '审核通过', exact: true })).toBeDisabled();
+    await assertFits(page); await context.close();
+  }, 120000);
+
   it('shows unknown billing on an interrupted API request without automatic retries', async () => {
     env.AI_IMAGE_API_KEY = 'synthetic-browser-image-key';
     env.AI_IMAGE_MODEL = 'synthetic-model'; env.AI_IMAGE_BASE_URL = 'https://image.example.com/v1';
