@@ -99,7 +99,8 @@ describe.skipIf(!enabled)('Admin browser acceptance with real handlers', () => {
     await browserExpect(page.getByText('这是一条明确用于测试的已确认企业事实。', { exact: true })).toBeVisible();
     await page.getByRole('checkbox', { name: /启用排期发布调度/ }).check();
     await page.getByRole('button', { name: '保存非密钥配置', exact: true }).click();
-    await browserExpect(page.getByText('非密钥配置已保存；每篇文章仍需人工审核后排期。')).toBeVisible();
+    await browserExpect(page.getByRole('status').filter({ hasText: '非密钥配置已保存，但尚缺' })).toContainText('文本模型');
+    await browserExpect(page.getByRole('status').filter({ hasText: '非密钥配置已保存，但尚缺' })).toContainText('图片模型');
     expect(JSON.parse(String(db.sqlite.prepare('SELECT config_json FROM ai_config').get()?.config_json)).schedule.enabled).toBe(true);
     await page.screenshot({ path: 'artifacts/screenshots/ai-content-config.png', fullPage: false });
     // Simulate the durable state left by an interrupted Pages AI request, not

@@ -56,6 +56,7 @@ export interface AIConfig {
   image_format?: 'png' | 'jpeg' | 'webp';
   image_background?: 'auto' | 'opaque' | 'transparent';
   image_watermark?: boolean;
+  text_config_missing?: string[];
   image_config_missing?: string[];
   source_configured?: boolean;
   r2_configured?: boolean;

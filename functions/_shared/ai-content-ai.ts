@@ -74,9 +74,14 @@ export function publicHTTPS(value: unknown): string {
 // still contain query parameters, so do not apply this rule to publicHTTPS.
 export function publicBaseURL(value: unknown): string {
   const validated = publicHTTPS(value);
-  const url = new URL(validated);
+  const url = new URL(value as string);
   if (url.search || url.hash || validated.includes("?") || validated.includes("#"))
     throw new ContentError("AI 服务地址不能包含查询参数或片段；密钥请在 Cloudflare 设置");
+  // Accept official curl endpoints only after all public-root checks. Never
+  // rewrite another provider's path or a lookalike Ark hostname.
+  if (url.hostname === "ark.cn-beijing.volces.com" &&
+      /^\/api\/v3\/(?:chat\/completions|images\/generations|responses)\/?$/.test(url.pathname))
+    return VOLCENGINE_IMAGE_BASE_URL;
   return validated;
 }
 function safeBaseURL(value: unknown): string {
@@ -88,6 +93,12 @@ function safeBaseURL(value: unknown): string {
     return "";
   }
 }
+function nonblank(value: unknown): value is string {
+  return typeof value === "string" && !!value.trim();
+}
+function modelValue(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
 export async function readConfig(env: AIContentEnv): Promise<ServiceConfig> {
   const row = await env.DB.prepare(
     "SELECT config_json FROM ai_config WHERE id=1",
@@ -97,30 +108,26 @@ export async function readConfig(env: AIContentEnv): Promise<ServiceConfig> {
     value = JSON.parse(row?.config_json || "{}");
   } catch {}
   return {
-    text_model: value.text_model || env.AI_TEXT_MODEL || "",
-    image_model: value.image_model || env.AI_IMAGE_MODEL || "",
+    text_model: modelValue(value.text_model || env.AI_TEXT_MODEL),
+    image_model: modelValue(value.image_model || env.AI_IMAGE_MODEL),
     text_base_url: safeBaseURL(value.text_base_url || env.AI_TEXT_BASE_URL || ""),
     image_base_url: safeBaseURL(value.image_base_url || env.AI_IMAGE_BASE_URL || ""),
     ...readImageOptions(value),
     schedule: { ...DEFAULT_SCHEDULE, ...value.schedule },
   };
 }
+function textConfigMissing(config: ServiceConfig, env: AIContentEnv): string[] {
+  return [!nonblank(env.AI_TEXT_API_KEY) ? 'AI_TEXT_API_KEY（Cloudflare服务端密钥）' : '', !nonblank(config.text_model) ? '文本模型' : '', !nonblank(config.text_base_url) ? '文本API地址' : ''].filter(Boolean);
+}
 function imageConfigMissing(config: ServiceConfig, env: AIContentEnv): string[] {
-  return [!env.AI_IMAGE_API_KEY ? 'AI_IMAGE_API_KEY（Cloudflare服务端密钥）' : '', !config.image_model ? '图片模型' : '', !config.image_base_url ? '图片API地址' : ''].filter(Boolean);
+  return [!nonblank(env.AI_IMAGE_API_KEY) ? 'AI_IMAGE_API_KEY（Cloudflare服务端密钥）' : '', !nonblank(config.image_model) ? '图片模型' : '', !nonblank(config.image_base_url) ? '图片API地址' : ''].filter(Boolean);
 }
 export function configView(config: ServiceConfig, env: AIContentEnv) {
   return {
     ...config,
-    text_configured: !!(
-      env.AI_TEXT_API_KEY &&
-      config.text_model &&
-      config.text_base_url
-    ),
-    image_configured: !!(
-      env.AI_IMAGE_API_KEY &&
-      config.image_model &&
-      config.image_base_url
-    ),
+    text_configured: textConfigMissing(config, env).length === 0,
+    text_config_missing: textConfigMissing(config, env),
+    image_configured: imageConfigMissing(config, env).length === 0,
     image_config_missing: imageConfigMissing(config, env),
     source_configured: sourceKeyConfigured(env.CONTENT_SOURCE_ENCRYPTION_KEY),
     r2_configured: !!(env.R2 && env.R2_PUBLIC_URL),
@@ -170,6 +177,8 @@ export function validateConfig(
   if (config.image_adapter === "volcengine" && config.image_base_url && config.image_base_url !== VOLCENGINE_IMAGE_BASE_URL)
     throw new ContentError(`火山引擎图片模式须使用 ${VOLCENGINE_IMAGE_BASE_URL}；不能将服务端密钥发送至其他服务`);
   validateImageParameters(config);
+  validateModelType(config.text_model, "text");
+  validateModelType(config.image_model, "image");
   if ("schedule" in body) {
     const s = body.schedule as typeof DEFAULT_SCHEDULE;
     if (
@@ -201,25 +210,35 @@ function validateImageParameters(config: ServiceConfig, status = 400) {
       throw new ContentError("火山引擎透明背景必须使用 PNG 图片格式", status);
   }
 }
+function validateModelType(model: string, type: "text" | "image", status = 400) {
+  // ep-... and unrecognized compatible model IDs deliberately remain opaque.
+  if (type === "text" && /^doubao-seedream(?:-|$)/i.test(model.trim()))
+    throw new ContentError("Seedream 是图片模型，不能用于文本整理或翻译；请填写账号已开通的文本模型或文本推理接入点 ep-id", status);
+  if (type === "image" && /^doubao-seed-\d+(?:[.-]\d+)*(?:-|$)/i.test(model.trim()))
+    throw new ContentError("Doubao Seed 是文本模型，不能用于图片生成；请填写账号已开通的 Seedream 图片模型或图片推理接入点 ep-id", status);
+}
 export function configuredService(
   config: ServiceConfig,
   env: AIContentEnv,
   type: "text" | "image",
 ) {
   const key = type === "text" ? env.AI_TEXT_API_KEY : env.AI_IMAGE_API_KEY;
-  const model = config[`${type}_model`],
-    base = config[`${type}_base_url`];
-  if (!key || !model || !base)
+  const model = modelValue(config[`${type}_model`]),
+    rawBase = config[`${type}_base_url`];
+  const missing = type === "text" ? textConfigMissing(config, env) : imageConfigMissing(config, env);
+  if (missing.length || !key)
     throw new ContentError(
-      type === "image" ? `AI 图片服务未配置：${imageConfigMissing(config, env).join('、')}` : 'AI 文本服务未配置密钥、模型或地址',
+      type === "image" ? `AI 图片服务未配置：${missing.join('、')}` : `AI 文本服务未配置密钥、模型或地址：${missing.join('、')}`,
       503,
     );
+  const base = publicBaseURL(rawBase);
+  validateModelType(model, type, 503);
   if (type === "image" && config.image_adapter === "openai" && base !== "https://api.openai.com/v1")
     throw new ContentError("OpenAI 图片模式的 API 地址无效，请检查服务配置", 503);
   if (type === "image" && config.image_adapter === "volcengine" && base !== VOLCENGINE_IMAGE_BASE_URL)
     throw new ContentError("火山引擎图片模式的 API 地址无效，请使用官方方舟北京服务地址", 503);
   if (type === "image") validateImageParameters(config, 503);
-  return { key, model, base: publicBaseURL(base) };
+  return { key, model, base };
 }
 async function apiJSON(
   base: string,
@@ -252,11 +271,14 @@ async function apiJSON(
   }
   const snapshot = safeSnapshot(text, key);
   if (!response.ok) {
-    let code = "";
+    let code = "", data: Record<string, any> = {};
     try {
-      const data = JSON.parse(text), error = data?.error || data?.data?.[0]?.error;
+      data = JSON.parse(text);
+      const error = data?.error || data?.data?.[0]?.error;
       code = String(error?.code || error?.type || "");
     } catch {}
+    if (path === "/chat/completions" && base === VOLCENGINE_IMAGE_BASE_URL)
+      throw new ContentError(`AI 服务 HTTP ${response.status}：${textErrorHint(response.status, code)}${textErrorDetails(data, response, key)}`, 502, snapshot);
     const hint = path === "/images/generations" ? imageErrorHint(response.status, code, imageAdapter) : "";
     throw new ContentError(`AI 服务 HTTP ${response.status}${hint ? `：${hint}` : ""}`, 502, snapshot);
   }
@@ -274,12 +296,114 @@ async function apiJSON(
     const hint = imageErrorHint(response.status, String(error?.code || error?.type || ""), imageAdapter);
     throw new ContentError(`${imageAdapter === "volcengine" ? "火山引擎" : "AI"}图片服务返回错误：${hint}`, 502, snapshot);
   }
+  if (path === "/chat/completions") {
+    const ark = base === VOLCENGINE_IMAGE_BASE_URL;
+    if (ark && parsed.error)
+      throw new ContentError(`火山引擎文本服务返回错误：${textErrorHint(response.status, String(parsed.error?.code || parsed.error?.type || ""))}${textErrorDetails(parsed, response, key)}`, 502, snapshot);
+    const choice = parsed.choices?.[0];
+    // Even valid-looking JSON can be truncated or refused. Fail before article
+    // parsing or English completion so no partial fields or extra bill are made.
+    if (choice?.finish_reason === "length")
+      throw new ContentError(`AI 文本输出被截断（finish_reason: length），文章不完整，未保存；请核对输出长度限制后人工重新提交，不自动重试${ark ? textErrorDetails(parsed, response, key) : ""}`, 502, snapshot);
+    if (choice?.finish_reason === "content_filter" || choice?.finish_reason === "refusal" || choice?.message?.refusal)
+      throw new ContentError(`AI 文本服务拒绝生成或未通过安全检查，未保存文章；请核对原文和提示后人工重新提交，不自动重试${ark ? textErrorDetails(parsed, response, key) : ""}`, 502, snapshot);
+  }
   return parsed;
 }
 function safeSnapshot(text: string, key: string) {
-  return text.split(key).join("[redacted]")
-    .replace(/Bearer\s+[^\s"\\]+/gi, "Bearer [redacted]")
-    .replace(/(https:\/\/[^\s"\\?]+)\?[^\s"\\]*/g, "$1?[redacted]");
+  const hidden = "[redacted]", maxDepth = 16, maxNodes = 10000, maxEscapePasses = 8;
+  const forms = new Set<string>();
+  for (const secret of new Set([key, key.trim()])) {
+    if (!secret) continue;
+    for (const form of [secret, JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret)])
+      forms.add(form);
+  }
+  const secrets = [...forms].sort((a, b) => b.length - a.length);
+  const redactKey = (value: string) => {
+    for (const secret of secrets) value = value.split(secret).join(hidden);
+    return value;
+  };
+  const redactString = (value: string) => {
+    // Decode only inside this evidence-only path, never into article fields.
+    // A string may itself contain escaped JSON (or malformed JSON evidence).
+    // Redact at each pass so a Key containing literal escapes is not altered
+    // before it can be matched. Never return a partially decoded unsafe value.
+    value = redactKey(value);
+    for (let pass = 0; pass < maxEscapePasses; pass++) {
+      const decoded = value.replace(/\\(?:u[\da-fA-F]{4}|["\\/bfnrt])/g,
+        escape => JSON.parse(`"${escape}"`) as string);
+      if (decoded === value) return value
+        .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+        .replace(/(https?:\/\/)[^\s/?#]*@/gi, "$1[redacted]@")
+        .replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, "$1?[redacted]");
+      value = redactKey(decoded);
+    }
+    return hidden;
+  };
+  let nodes = 0;
+  const seen = new WeakSet<object>();
+  const visit = (value: unknown, depth: number): unknown => {
+    if (++nodes > maxNodes || depth > maxDepth) return hidden;
+    if (typeof value === "string") {
+      try {
+        const nested: unknown = JSON.parse(value);
+        if (typeof nested === "string" || (nested && typeof nested === "object"))
+          return JSON.stringify(visit(nested, depth + 1));
+      } catch {}
+      return redactString(value);
+    }
+    if (!value || typeof value !== "object") return value;
+    if (seen.has(value)) return hidden;
+    seen.add(value);
+    const entries: [string, unknown][] = [];
+    for (const [name, child] of Object.entries(value)) {
+      if (nodes >= maxNodes) return hidden;
+      entries.push([redactString(name), visit(child, depth + 1)]);
+    }
+    return Array.isArray(value) ? entries.map(([, child]) => child) : Object.fromEntries(entries);
+  };
+  try {
+    // Parsing removes legal JSON escapes before matching URLs; nested content
+    // remains a JSON string after its independently sanitized serialization.
+    return JSON.stringify(visit(JSON.parse(text), 0));
+  } catch {
+    return redactString(text);
+  }
+}
+function textErrorDetails(data: Record<string, any> | null, response: Response, key: string) {
+  const error = data?.error;
+  const safeID = (value: unknown) => typeof value === "string" &&
+    /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value) && !value.includes(key.trim()) ? value : "";
+  const code = safeID(error?.code || error?.type);
+  const messageID = typeof error?.message === "string"
+    ? error.message.match(/(?:ARK)?Request\s*ID\s*:\s*([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?=[\s.;,}]|$)/i)?.[1] : "";
+  const requestID = [response.headers.get("x-request-id"), response.headers.get("x-tt-logid"),
+    error?.request_id, error?.requestId, data?.request_id, data?.requestId, messageID].map(safeID).find(Boolean);
+  const details = [code ? `error code: ${code}` : "", requestID ? `request id: ${requestID}` : ""].filter(Boolean);
+  return details.length ? `（${details.join("；")}）` : "";
+}
+function textErrorHint(status: number, code: string) {
+  if (/sensitivecontent|riskdetection|contentsecuritydetection|moderation|content_policy|safety|refusal/i.test(code))
+    return "火山引擎文本输入或输出未通过安全检查，请核对原文和提示后人工重新提交";
+  if (status === 401 || /authentication|invalidapikey|unauthorized/i.test(code))
+    return "火山引擎 API Key 无效或已失效，请检查 Cloudflare 服务端 AI_TEXT_API_KEY 和方舟控制台";
+  if (/serviceoverdue|accountoverdue/i.test(code))
+    return "火山引擎账号或服务欠费，请核查方舟控制台余额与账单";
+  if (/serviceNotOpen|modelNotOpen/i.test(code))
+    return "火山引擎账号尚未开通此文本模型，请在方舟控制台开通模型服务";
+  if (/modelIDAccessDisabled/i.test(code))
+    return "火山引擎账号不支持直接使用模型 ID，请在方舟控制台创建并使用文本推理接入点 ep-id";
+  if (/invalidendpointormodel.*notfound|notfound/i.test(code) || status === 404)
+    return "火山引擎文本模型、推理接入点或接口不存在，请核对模型 ID、ep-id 与 API 地址";
+  if (/closedendpoint/i.test(code))
+    return "火山引擎文本推理接入点已关闭或暂不可用，请检查方舟控制台接入点状态";
+  if (/ratelimit|quotaexceeded|setlimitexceeded|serveroverloaded|requestbursttoofast|concurrentrequests/i.test(code) || status === 429)
+    return "火山引擎文本服务限流、额度或用量上限已达到，请核查配额后人工重新提交，不会自动重复调用";
+  if (status === 403 || /accessdenied|operationdenied|forbidden/i.test(code))
+    return "火山引擎账号无此文本模型访问权限，请检查方舟控制台模型授权";
+  if (status === 400 || /invalidparameter|missingparameter|invalidargument|outofcontext/i.test(code))
+    return "火山引擎文本参数无效或模型不支持，请核对模型、输入长度及 Chat API 参数";
+  return "火山引擎文本服务暂不可用，请核查方舟控制台记录，不自动重试或切换服务商";
 }
 async function limitedText(response: Response, limit: number) {
   if (Number(response.headers.get("content-length") || 0) > limit)
@@ -333,13 +457,13 @@ export type TranslationInput = Pick<ContentRow, "title_zh" | "summary_zh" | "con
 function validEnglish(value: unknown): value is string {
   return typeof value === "string" && !!value.trim() && value.length <= 200000 && /[a-zA-Z]/.test(value);
 }
-function articleObject(raw: string): Record<string, unknown> {
+function articleObject(raw: string, key: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(raw.replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, ""));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw 0;
     return parsed;
   } catch {
-    throw new ContentError("AI 文章不是有效 JSON 对象", 502, raw);
+    throw new ContentError("AI 文章不是有效 JSON 对象", 502, safeSnapshot(raw, key));
   }
 }
 function textRequestOptions(base: string) {
@@ -379,18 +503,18 @@ export async function generateTranslation(
   });
   const raw = response.choices?.[0]?.message?.content;
   if (typeof raw !== "string")
-    throw new ContentError("AI 缺少英文翻译输出", 502, JSON.stringify(response));
-  const parsed = articleObject(raw);
+    throw new ContentError("AI 缺少英文翻译输出", 502, safeSnapshot(JSON.stringify(response), key));
+  const parsed = articleObject(raw, key);
   const fields: Record<string, string> = {};
   // A whitelist, not normalizeEdits(parsed): model-injected Chinese and workflow
   // fields must never enter the write path, even if their values are malformed.
   for (const field of ENGLISH_FIELDS) {
     const value = parsed[field];
     if (!validEnglish(value))
-      throw new ContentError(`AI 英文翻译 ${field} 缺失、为空或明显无效`, 502, raw);
+      throw new ContentError(`AI 英文翻译 ${field} 缺失、为空或明显无效`, 502, safeSnapshot(raw, key));
     fields[field] = value.trim();
   }
-  return { model, raw, fields };
+  return { model, raw: safeSnapshot(raw, key), fields };
 }
 export async function generateText(
   env: AIContentEnv,
@@ -411,9 +535,10 @@ export async function generateText(
       { role: "user", content: JSON.stringify(input) },
     ],
   });
-  const raw = response.choices?.[0]?.message?.content;
-  if (typeof raw !== "string") throw new ContentError("AI 缺少文章输出", 502, JSON.stringify(response));
-  const parsed = articleObject(raw);
+  const content = response.choices?.[0]?.message?.content;
+  if (typeof content !== "string") throw new ContentError("AI 缺少文章输出", 502, safeSnapshot(JSON.stringify(response), key));
+  const raw = content;
+  const parsed = articleObject(raw, key);
   const chinese = { ...parsed };
   for (const field of ENGLISH_FIELDS) delete chinese[field];
   let fields: Record<string, string>;
@@ -423,15 +548,15 @@ export async function generateText(
     throw new ContentError(
       error instanceof Error ? error.message : "AI 字段无效",
       502,
-      raw,
+      safeSnapshot(raw, key),
     );
   }
   if (!fields.title_zh || !fields.content_zh)
-    throw new ContentError("AI 输出缺少标题或正文", 502, raw);
+    throw new ContentError("AI 输出缺少标题或正文", 502, safeSnapshot(raw, key));
   // An omitted Chinese summary is blank, not the previous article's summary.
   // This makes fallback translation and the atomically saved Chinese agree.
   fields.summary_zh ??= "";
-  let snapshot = raw;
+  let snapshot = safeSnapshot(raw, key);
   if (ENGLISH_FIELDS.some((field) => !validEnglish(parsed[field]))) {
     try {
       const translation = await generateTranslation(env, config, {
@@ -440,12 +565,12 @@ export async function generateText(
         content_zh: fields.content_zh,
       });
       Object.assign(fields, translation.fields);
-      snapshot = JSON.stringify({ generation: raw, translation: translation.raw });
+      snapshot = JSON.stringify({ generation: safeSnapshot(raw, key), translation: translation.raw });
     } catch (error) {
       throw new ContentError(
         error instanceof Error ? error.message : "AI 英文补齐失败",
         error instanceof ContentError ? error.status : 502,
-        JSON.stringify({ generation: raw, translation: error instanceof ContentError ? error.outputSnapshot || "" : "", translation_error: error instanceof Error ? error.message : "翻译失败" }),
+        JSON.stringify({ generation: safeSnapshot(raw, key), translation: error instanceof ContentError ? error.outputSnapshot || "" : "", translation_error: error instanceof Error ? error.message : "翻译失败" }),
       );
     }
   } else {

@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { uploadImageAsset } from '@/lib/adminApi';
 import { buildImagePrompt, imageSourceLabel, imageModelLabel, latestTaskIsImage, validateImageFile, ManualImageSource } from '@/lib/aiImageWorkflow';
 import { aiContentApi, AIAction, AIDetail, AIContent, AIConfig, AI_STATUSES, AI_CATEGORIES, AIStatus, plainBody, stringList, missingEnglishFields, beijingTime, beijingInputToUTC, nextWeekSuggestions, errorMessage } from '@/lib/aiContentApi';
+import { aiServiceConfigMissing, AI_CONFIG_COMPLETE_MESSAGE } from '@/lib/aiServiceProviders';
 
 type EditForm = {
   title_zh: string; title_en: string; category_zh: string; category_en: string;
@@ -44,6 +45,8 @@ export default function AIContentEdit() {
   const [acknowledged, setAcknowledged] = useState(false);
   const [scheduledAt, setScheduledAt] = useState('');
   const [configMessage, setConfigMessage] = useState('');
+  const [configLoading, setConfigLoading] = useState(false);
+  const configRequestID = useRef(0);
   const [scheduleConfig, setScheduleConfig] = useState<AIConfig['schedule'] | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imageSource, setImageSource] = useState<ManualImageSource>('chatgpt_manual');
@@ -74,16 +77,26 @@ export default function AIContentEdit() {
     void load().catch(() => undefined);
     return cancelRequests;
   }, [load, cancelRequests]);
-  useEffect(() => {
-    let active = true;
-    aiContentApi.config().then(config => {
-      if (!active) return;
+  const loadConfig = useCallback(async () => {
+    const request = ++configRequestID.current;
+    setConfigLoading(true); setScheduleConfig(null); setConfigMessage('正在重新读取AI配置（仅GET，不调用生成API）…');
+    try {
+      const config = await aiContentApi.config();
+      if (request !== configRequestID.current) return;
       setScheduleConfig(config.schedule);
-      const unavailable = [!config.text_configured ? '文本AI未配置' : '', !config.image_configured ? `图片AI未配置：${config.image_config_missing?.join('、') || '请检查密钥、图片模型和图片API地址'}` : '', config.r2_configured === false ? 'R2绑定或R2_PUBLIC_URL未完整配置' : ''].filter(Boolean);
-      setConfigMessage(unavailable.length ? `${unavailable.join('；')}。管理员须在Cloudflare Pages配置server-only密钥及模型；本页不输入密钥。AI调用可能返回503，不影响手动编辑；手动上传需R2配置完整。` : 'AI服务已配置，生成结果仍需人工审核；AI操作不会直接发布。');
-    }).catch(err => { if (active) setConfigMessage(`服务配置读取失败：${errorMessage(err)}。不影响手工编辑、ChatGPT本地提示词或手工上传流程；上传实际结果以R2接口为准。`); });
-    return () => { active = false; };
-  }, [contentID]);
+      const textMissing = aiServiceConfigMissing(config, 'text');
+      const imageMissing = aiServiceConfigMissing(config, 'image');
+      const services = [
+        textMissing.length ? `文本AI未配置：${textMissing.join('、')}` : `文本AI：${AI_CONFIG_COMPLETE_MESSAGE}`,
+        imageMissing.length ? `图片AI未配置：${imageMissing.join('、')}` : `图片AI：${AI_CONFIG_COMPLETE_MESSAGE}`,
+        config.r2_configured === false ? '图片存储：R2绑定或R2_PUBLIC_URL未完整配置' : config.r2_configured === true ? '图片存储：R2配置项已齐全，实际结果以上传/生成接口为准' : '图片存储：服务端未返回R2状态，以接口实际结果为准',
+      ];
+      setConfigMessage(`${services.join('；')}。管理员须在Cloudflare Pages配置server-only密钥，并保存文本/图片各自的模型与服务根；本页不输入密钥。文本不依赖R2，图片生成与手动上传需要R2。不影响手工编辑或ChatGPT本地提示词；AI调用可能收费且不会直接发布。`);
+    } catch (err) {
+      if (request === configRequestID.current) setConfigMessage(`服务配置读取失败：${errorMessage(err)}。不影响手工编辑、ChatGPT本地提示词或手工上传流程；上传实际结果以R2接口为准。`);
+    } finally { if (request === configRequestID.current) setConfigLoading(false); }
+  }, []);
+  useEffect(() => { void loadConfig(); return () => { configRequestID.current++; }; }, [contentID, loadConfig]);
   useEffect(() => {
     if (content?.status !== 'processing' || dirty || disabled) return;
     const timer = setTimeout(() => { if (!lock.current) void load().catch(() => undefined); }, 5000);
@@ -131,8 +144,9 @@ export default function AIContentEdit() {
       approve: `确认通过版本 v${content.version} 的人工审核？请确保企业事实、中文英文内容、图片与警告均已核实。`,
       publish_now: '确认立即发布此已审核版本到官网？', archive: '确认归档此素材？原始文件及历史记录会保留；已发布稿需先撤回。',
       withdraw: '确认撤回此已发布文章并进入修改流程？文章会从.com与.cn两站暂时下架，修改后必须重新人工审核才能发布。已发布新闻ID与历史记录由服务端保留。',
-      process: 'AI整理可能改写当前工作稿并使已有审核失效，确定继续？',
-      translate: '确认根据已保存的中文标题、摘要和正文重新翻译英文？\n当前英文标题、摘要和正文将被替换，中文、SEO和图片不会改写。原审核与排期将失效，翻译后必须重新人工审核。',
+      process: '确认调用文本API整理文章（可能收费）？\nAI整理可能改写当前工作稿并使已有审核与排期失效，必须重新人工审核；不会自动重试。',
+      translate: '确认调用文本API重新翻译英文（可能收费）？\n将根据已保存的中文标题、摘要和正文翻译。当前英文标题、摘要和正文将被替换，中文、SEO和图片不会改写。原审核与排期将失效，翻译后必须重新人工审核；不会自动重试。',
+      submit_review: missingEnglishFields(content).length ? '当前缺少英文内容，提交审核将自动调用文本API翻译（可能收费），是否继续？\n翻译后须人工核对中英文及所有警告，也可取消并先手工补齐英文；不会自动重试。' : undefined,
       image: '确认调用图片API收费服务进行一次新生成？\n生成后自动设为封面，原审核失效、排期取消，必须重新审核；不会自动重试。\n若上次失败、超时或网络中断，计费和结果可能未知，请先核对图片库、任务记录及服务商账单，再确认新生成。',
       retry: '确认手工重试失败任务？服务未配置时仍将失败，不会绕过人工审核。若为图片任务，请核对结果与计费后使用图片通道明确确认新生成，不能通用重试。',
       attach_image: '确认将此图片设为封面？原审核和排期将失效，需要重新审核。',
@@ -161,9 +175,14 @@ export default function AIContentEdit() {
     catch (err) { setError(errorMessage(err)); }
   };
   const refresh = () => {
-    if (lock.current || loading) return;
+    if (lock.current || loading || configLoading) return;
     if (dirty && !window.confirm('刷新将丢弃未保存修改，是否继续？')) return;
-    setError(''); void load().catch(() => undefined);
+    setError(''); void load().catch(() => undefined); void loadConfig();
+  };
+  const refreshAIConfig = () => {
+    if (lock.current || configLoading) return;
+    // GET-only: never reload article fields or lose an unsaved image prompt.
+    void loadConfig();
   };
   const download = async () => {
     if (lock.current || !detail?.source) return;
@@ -229,16 +248,16 @@ export default function AIContentEdit() {
   const canEdit = !!content && !['published', 'archived', 'processing'].includes(content.status);
 
   return <div className="min-w-0 w-full max-w-7xl space-y-6 p-4 [overflow-wrap:anywhere] sm:p-6 lg:p-8 [&_input]:min-w-0 [&_textarea]:min-w-0 [&_textarea]:text-base lg:[&_textarea]:text-sm [&_select]:text-base lg:[&_select]:text-sm">
-    <div className="flex flex-wrap items-center justify-between gap-4"><div className="flex min-w-0 w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-1 sm:gap-4"><Link to="/admin/news"><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="ghost" size="sm"><ArrowLeft className="w-4 h-4 mr-2" />返回新闻管理</Button></Link><Link to="/admin/ai-content"><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="ghost" size="sm">返回运营中心</Button></Link><h1 className="min-w-0 w-full text-2xl font-bold text-industrial-dark sm:w-auto sm:text-3xl">AI素材详情 #{id}</h1></div><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={disabled} onClick={refresh}><RefreshCw className="w-4 h-4 mr-2" />刷新</Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-4"><div className="flex min-w-0 w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-1 sm:gap-4"><Link to="/admin/news"><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="ghost" size="sm"><ArrowLeft className="w-4 h-4 mr-2" />返回新闻管理</Button></Link><Link to="/admin/ai-content"><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="ghost" size="sm">返回运营中心</Button></Link><h1 className="min-w-0 w-full text-2xl font-bold text-industrial-dark sm:w-auto sm:text-3xl">AI素材详情 #{id}</h1></div><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={disabled || configLoading} onClick={refresh}><RefreshCw className="w-4 h-4 mr-2" />刷新</Button></div>
     {error && <div role="alert" className="flex min-w-0 gap-2 p-4 rounded-lg bg-red-50 text-red-600"><AlertCircle className="w-5 h-5 shrink-0" />{error}</div>}
     {message && <div role="status" className="p-4 rounded-lg bg-green-50 text-green-700">{message}</div>}
     {loading && <p className="text-center py-8 text-secondary">加载中…</p>}
     {!loading && !detail && <p className="text-secondary">未能读取素材，请检查错误信息并重试。</p>}
     {detail && content && form && <>
       <Card className="min-w-0 border-none shadow-sm"><CardContent className="min-w-0 space-y-3 p-4 sm:p-6"><div className="flex flex-wrap items-center gap-3"><span className="rounded-full bg-blue-50 text-blue-700 px-3 py-1 text-sm">{AI_STATUSES[content.status] || content.status}</span><span className="text-sm">当前版本 v{content.version} · 审核版本 {content.reviewed_version ?? '无'}</span>{content.news_id && <span className="text-sm">已关联新闻 #{content.news_id}</span>}<span className="text-sm text-secondary">更新：{beijingTime(content.updated_at)}（北京时间）</span></div>
-        <p className="text-sm text-secondary">{configMessage}</p>
-        <div className="flex flex-wrap gap-3"><Button className="h-auto min-h-10 max-w-full whitespace-normal" asChild variant="outline"><Link to="/admin/ai-content?tab=settings">配置AI图片服务</Link></Button>{content.status === 'published' && <Button className="h-auto min-h-10 max-w-full whitespace-normal" disabled={actionDisabled} onClick={() => void runAction('withdraw')}>撤回并编辑</Button>}<Button variant="outline" className="h-auto min-h-10 max-w-full whitespace-normal text-red-600" disabled={actionDisabled || content.status === 'archived'} onClick={() => void runAction('delete', { acknowledge_delete: true })}>删除文章（保留原件）</Button></div>
-        {!canEdit && <p className="text-amber-800 text-sm">{content.status === 'published' ? '点击上方“撤回并编辑”即可恢复编辑；文章暂时从两站下架，修改后重新审核发布。删除可直接使用上方按钮，原件与历史记录保留。' : content.status === 'processing' ? 'AI处理中，页面自动刷新，也可手动刷新查看任务结果。若请求中断或任务长期未完成，可确认取消旧AI任务并恢复人工编辑；恢复后必须重新审核。' : '已归档素材只读，原件与历史记录保留。'}</p>}
+        <p className="text-sm text-secondary" aria-live="polite">{configMessage}</p>
+        <div className="flex flex-wrap gap-3"><Button className="h-auto min-h-10 max-w-full whitespace-normal" asChild variant="outline"><Link to="/admin/ai-content?tab=settings" aria-label="配置AI图片服务" title="配置文字与图片AI">配置文字与图片AI</Link></Button><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={!!busy || configLoading} onClick={refreshAIConfig}>刷新AI配置</Button>{content.status === 'published' && <Button className="h-auto min-h-10 max-w-full whitespace-normal" disabled={actionDisabled} onClick={() => void runAction('withdraw')}>撤回并编辑</Button>}<Button variant="outline" className="h-auto min-h-10 max-w-full whitespace-normal text-red-600" disabled={actionDisabled || content.status === 'archived'} onClick={() => void runAction('delete', { acknowledge_delete: true })}>删除文章（保留原件）</Button></div>
+        {!canEdit && <p className="text-amber-800 text-sm">{content.status === 'published' ? '点击上方“撤回并编辑”即可恢复编辑；文章暂时从两站下架，修改后重新审核发布。删除可直接使用上方按钮，原件与历史记录保留。' : content.status === 'processing' ? 'AI处理中，页面自动刷新，也可手动刷新查看任务结果。若请求中断或任务长期未完成，可确认取消旧AI任务并恢复人工编辑；恢复后必须重新提交人工审核。' : '已归档素材只读，原件与历史记录保留。'}</p>}
         {content.status === 'processing' && <Button className="h-auto min-h-10 max-w-full whitespace-normal" type="button" variant="outline" aria-label="取消旧AI任务并恢复人工编辑" disabled={disabled || dirty} onClick={() => void recoverManualEditing()}>{busy === '恢复人工编辑' ? '恢复中…' : '取消旧AI任务并恢复人工编辑'}</Button>}
         {dirty && <p role="status" className="text-amber-800 bg-amber-50 rounded p-3 text-sm">有未保存修改，审核、AI操作与发布按钮已停用。保存任何正文或封面编辑后必须重新审核，原排期将取消。</p>}
       </CardContent></Card>
@@ -246,7 +265,7 @@ export default function AIContentEdit() {
         <fieldset disabled={disabled || !canEdit} className="space-y-6 min-w-0">
           <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 p-4 sm:p-6"><CardTitle className="min-w-0 text-xl leading-snug sm:text-2xl">中英文标题、摘要及SEO</CardTitle></CardHeader><CardContent className="min-w-0 space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
             <p className="text-sm text-secondary">AI整理会生成完整中英文；提交审核时自动补齐缺失英文，也可单独一键翻译或人工填写。修改中文而未同步修改对应英文时，保存后旧英文会失效。英文与中文共用同一篇新闻，审核发布后自动供官网英文版读取。</p>
-            <p role="status" className={`text-sm ${englishMissing.length ? 'text-amber-800' : 'text-green-700'}`}>{englishMissing.length ? `待补齐：${englishMissing.join('、')}。先保存中文；提交审核时将自动翻译，AI未配置时请人工填写英文。` : '英文标题、摘要和正文已填写；仍须人工核对翻译准确性。'}</p>
+            <p role="status" className={`text-sm ${englishMissing.length ? 'text-amber-800' : 'text-green-700'}`}>{englishMissing.length ? `待补齐：${englishMissing.join('、')}。先保存中文；提交审核时将自动调用文本API翻译（可能收费），需明确确认；AI未配置时请人工填写英文。` : '英文标题、摘要和正文已填写；仍须人工核对翻译准确性。'}</p>
             <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">{([['title_zh', '中文标题'], ['title_en', '英文标题']] as const).map(([key, label]) => <label key={key} className="min-w-0 space-y-2"><span className="text-sm font-medium">{label}</span><Input aria-label={label} value={form[key]} onChange={e => setField(key, e.target.value)} /></label>)}</div>
             <label className="block space-y-2"><span className="text-sm font-medium">固定文章分类</span><select className="block w-full min-w-0 max-w-full md:w-80 h-10 px-3 rounded-md border border-input bg-background text-sm" value={form.category_zh} onChange={e => { const cat = AI_CATEGORIES.find(c => c.zh === e.target.value); if (cat) { setForm(old => old ? { ...old, category_zh: cat.zh, category_en: cat.en } : old); setAcknowledged(false); } }}>{!AI_CATEGORIES.some(cat => cat.zh === form.category_zh) && <option value={form.category_zh}>请选择有效分类（当前：{form.category_zh}）</option>}{AI_CATEGORIES.map(cat => <option value={cat.zh} key={cat.zh}>{cat.zh} / {cat.en}</option>)}</select></label>
             <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">{([['summary_zh', '中文摘要'], ['summary_en', '英文摘要']] as const).map(([key, label]) => <label key={key} className="min-w-0 space-y-2"><span className="text-sm font-medium">{label}</span><Textarea aria-label={label} value={form[key]} rows={3} onChange={e => setField(key, e.target.value)} /></label>)}</div>
