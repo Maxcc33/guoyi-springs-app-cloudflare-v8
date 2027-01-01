@@ -49,6 +49,7 @@ export default function AIContentEdit() {
   const [configLoading, setConfigLoading] = useState(false);
   const configRequestID = useRef(0);
   const [scheduleConfig, setScheduleConfig] = useState<AIConfig['schedule'] | null>(null);
+  const [serviceConfig, setServiceConfig] = useState<AIConfig | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imageSource, setImageSource] = useState<ManualImageSource>('manual_upload');
   const [hasUploadedAsset, setHasUploadedAsset] = useState(false);
@@ -80,11 +81,11 @@ export default function AIContentEdit() {
   }, [load, cancelRequests]);
   const loadConfig = useCallback(async () => {
     const request = ++configRequestID.current;
-    setConfigLoading(true); setScheduleConfig(null); setConfigMessage('正在重新读取AI配置（仅GET，不调用生成API）…');
+    setConfigLoading(true); setScheduleConfig(null); setServiceConfig(null); setConfigMessage('正在重新读取AI配置（仅GET，不调用生成API）…');
     try {
       const config = await aiContentApi.config();
       if (request !== configRequestID.current) return;
-      setScheduleConfig(config.schedule);
+      setScheduleConfig(config.schedule); setServiceConfig(config);
       const textMissing = aiServiceConfigMissing(config, 'text');
       const imageMissing = aiServiceConfigMissing(config, 'image');
       const services = [
@@ -105,6 +106,12 @@ export default function AIContentEdit() {
   }, [content?.status, content?.updated_at, dirty, disabled, load]);
 
   const setField = (key: keyof EditForm, value: string) => { setForm(old => old ? { ...old, [key]: value } : old); setAcknowledged(false); setMessage(''); };
+  const discardChanges = () => {
+    if (lock.current || disabled || !content || !dirty || !canEdit) return;
+    if (!window.confirm('确认放弃本页尚未保存的内容和Prompt修改？已保存的文章、图片、审核与排期保持不变。')) return;
+    setForm(formFrom(content)); setAcknowledged(false); setError('');
+    setMessage('已恢复上次保存的内容，未调用API，未修改文章版本、审核或排期。');
+  };
   const save = async () => {
     if (lock.current || loading || !content || !form || !dirty || !canEdit) return;
     if (!AI_CATEGORIES.some(cat => cat.zh === form.category_zh && cat.en === form.category_en)) { setError('请选择固定的文章分类'); return; }
@@ -197,7 +204,7 @@ export default function AIContentEdit() {
     if (lock.current || disabled || !canEdit || !form) return;
     setError('');
     setField('image_prompt', buildImagePrompt({ ...form, image_suggestions: content?.image_suggestions }));
-    setMessage('配图提示词已在本地生成，未调用任何AI或收费API，仅使用标题、摘要与图片建议的有限节选。请核对并先保存，再上传或调用图片API。');
+    setMessage('配图提示词已在本地生成，未调用任何AI或收费API。请点击上方固定栏的“保存内容（重新审核）”，保存成功后即可解锁翻译、上传和生图；图片API还需配置完成。');
   };
   const copyPrompt = async () => {
     if (lock.current || disabled || !canEdit || !form?.image_prompt.trim()) return;
@@ -245,6 +252,8 @@ export default function AIContentEdit() {
   const warnings = stringList(content?.warnings);
   const actionDisabled = disabled || dirty;
   const englishMissing = form ? missingEnglishFields(form) : [];
+  const textConfigMissing = serviceConfig ? aiServiceConfigMissing(serviceConfig, 'text') : [];
+  const imageConfigMissing = serviceConfig ? aiServiceConfigMissing(serviceConfig, 'image') : [];
   const approved = content?.status === 'approved' && content.reviewed_version === content.version && !!content.reviewed_by && missingEnglishFields(content).length === 0;
   const canEdit = !!content && !['published', 'archived', 'processing'].includes(content.status);
   const workflowStep = content && ['approved', 'scheduled', 'published'].includes(content.status) ? 5 : content?.status === 'pending_review' ? 4 : content?.status === 'imported' ? 1 : 2;
@@ -257,6 +266,10 @@ export default function AIContentEdit() {
     {!loading && !detail && <p className="text-secondary">未能读取素材，请检查错误信息并重试。</p>}
     {detail && content && form && <>
       <AIWorkflowSteps currentStep={workflowStep} />
+      <div id="ai-content-save-bar" role="region" aria-label="内容保存与解锁" className="sticky top-[calc(4rem_+_env(safe-area-inset-top)_+_0.5rem)] z-20 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-white p-3 shadow-md lg:top-2">
+        <p className="min-w-0 text-sm sm:flex-1" role="status">{dirty ? '有未保存修改：先保存即可解锁AI、上传和审核操作。' : '内容已保存；AI操作仍需配置完成、明确确认，发布仍需人工审核。'}</p>
+        <div className="flex min-w-0 flex-wrap gap-2"><Button form="ai-content-edit-form" type="submit" disabled={disabled || !dirty || !canEdit} className="h-auto min-h-10 max-w-full whitespace-normal gap-2"><Save className="w-4 h-4" />{busy === '保存' ? '保存中…' : '保存内容（重新审核）'}</Button>{dirty && <Button type="button" variant="outline" disabled={disabled || !canEdit} onClick={discardChanges} className="h-auto min-h-10 max-w-full whitespace-normal">放弃未保存修改</Button>}</div>
+      </div>
       <Card className="min-w-0 border-none shadow-sm"><CardContent className="min-w-0 space-y-3 p-4 sm:p-6">
         <div className="flex flex-wrap items-center gap-3"><span className="rounded-full bg-blue-50 text-blue-700 px-3 py-1 text-sm">{AI_STATUSES[content.status] || content.status}</span><span className="text-sm">当前版本 v{content.version} · 审核版本 {content.reviewed_version ?? '无'}</span>{content.news_id && <span className="text-sm">已关联新闻 #{content.news_id}</span>}<span className="text-sm text-secondary">更新：{beijingTime(content.updated_at)}（北京时间）</span></div>
         <p className="text-sm text-secondary" aria-live="polite">{configMessage}</p>
@@ -273,10 +286,15 @@ export default function AIContentEdit() {
         </CardContent></Card>
       </section>
 
-      <form className="min-w-0 space-y-5" onSubmit={e => { e.preventDefault(); void save(); }}>
+      <form id="ai-content-edit-form" className="min-w-0 space-y-5" onSubmit={e => { e.preventDefault(); void save(); }}>
         <section id="ai-step-text" aria-labelledby="ai-text-title" className="min-w-0 scroll-mt-6">
           <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 p-4 sm:p-6"><CardTitle id="ai-text-title" className="min-w-0 text-xl leading-snug sm:text-2xl">2. 整理与翻译</CardTitle><p className="text-sm text-secondary">先整理并核对中英文、分类与SEO；全部保存后，再为文章配图。可全程手工编辑，无需调用AI。</p></CardHeader><CardContent className="min-w-0 space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
             <div className="flex flex-wrap gap-3"><Button type="button" className="h-auto min-h-10 max-w-full whitespace-normal" disabled={actionDisabled || !canEdit} onClick={() => void runAction('process')}>AI整理文章</Button><Button type="button" className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={actionDisabled || !canEdit || !form.title_zh.trim() || !form.content_zh.trim()} onClick={() => void runAction('translate')}>一键翻译英文</Button></div>
+            <div role="note" aria-label="文字AI配置与按钮说明" className="min-w-0 space-y-2 rounded-lg bg-blue-50 p-3 text-sm">
+              <p>{configLoading ? '正在读取文字服务配置…' : !serviceConfig ? '文字服务配置读取失败，请刷新AI配置；不会默认配置模型。' : textConfigMissing.length ? `文字服务尚缺：${textConfigMissing.join('、')}。请在运营配置点击火山引擎文本预设并保存；仅配置密钥还不够。` : '文字服务配置项已齐全，实际权限与结果以调用为准。'}</p>
+              {dirty && <p className="text-amber-800">当前按钮因未保存修改暂停；请先点击上方固定保存栏，保存成功后再翻译。</p>}
+              <div className="flex flex-wrap gap-2"><Button type="button" asChild size="sm" variant="outline" className="h-auto min-h-10 max-w-full whitespace-normal"><Link to="/admin/ai-content?tab=settings" target="_blank" rel="noopener noreferrer">打开文字配置（新窗口）</Link></Button><Button type="button" size="sm" variant="outline" className="h-auto min-h-10 max-w-full whitespace-normal" disabled={!!busy || configLoading} onClick={refreshAIConfig}>刷新文字服务配置</Button></div>
+            </div>
             <p className="text-sm text-secondary">调用AI前须保存并确认可能收费，不会自动重试。AI整理会生成中英文；单独翻译仅替换英文。修改中文未同步改对应英文时，保存后旧英文失效；同一篇新闻审核发布后供中英文版读取。</p>
             <p role="status" className={`text-sm ${englishMissing.length ? 'text-amber-800' : 'text-green-700'}`}>{englishMissing.length ? `待补齐：${englishMissing.join('、')}。先保存中文；提交审核时将自动调用文本API翻译（可能收费），需明确确认。也可人工补齐英文，不调用AI。` : '英文标题、摘要和正文已填写；仍须人工核对翻译准确性。提交审核不会再次调用AI翻译。'}</p>
             <fieldset disabled={disabled || !canEdit} className="min-w-0 space-y-4">
@@ -305,6 +323,11 @@ export default function AIContentEdit() {
 
             <section aria-label="火山引擎Seedream生图" className="min-w-0 space-y-3 rounded-lg border p-3 sm:p-4">
               <h3 className="font-medium">火山引擎Seedream生图</h3>
+              <div role="note" aria-label="图片AI配置与按钮说明" className="min-w-0 space-y-2 rounded-lg bg-blue-50 p-3 text-sm">
+                <p>{configLoading ? '正在读取图片服务配置…' : !serviceConfig ? '图片服务配置读取失败，请刷新AI配置。' : imageConfigMissing.length ? `图片服务尚缺：${imageConfigMissing.join('、')}。请在运营配置填入火山引擎Seedream预设并保存。` : serviceConfig.image_adapter !== 'volcengine' ? '历史图片配置尚未切换；请填入火山引擎Seedream预设并保存。' : '图片服务配置项已齐全，实际权限与结果以调用为准。'}</p>
+                {dirty && <p className="text-amber-800">生图按钮因未保存的Prompt或文章修改暂停；先点击固定栏“保存内容（重新审核）”，保存成功即可解锁。未保存时不会偷偷调用收费API。</p>}
+                <div className="flex flex-wrap gap-2"><Button type="button" asChild size="sm" variant="outline" className="h-auto min-h-10 max-w-full whitespace-normal"><Link to="/admin/ai-content?tab=settings" target="_blank" rel="noopener noreferrer">打开图片配置（新窗口）</Link></Button><Button type="button" size="sm" variant="outline" className="h-auto min-h-10 max-w-full whitespace-normal" disabled={!!busy || configLoading} onClick={refreshAIConfig}>刷新图片服务配置</Button></div>
+              </div>
               <p className="text-sm text-secondary">按已保存Prompt生成单张图片，临时链接立即下载并转存R2。不会发送原始Word、参考图片或开启图层拆分；透明背景须选择PNG。</p>
               <p className="text-sm text-amber-800">每次生成都须确认可能收费；生成后自动设为封面、更新版本，原审核失效、排期取消，不会自动重试。失败、超时或网络中断时计费与结果可能未知，先核对图片库、任务记录及服务商账单，再确认新生成。</p>
               <Button type="button" className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={actionDisabled || !canEdit || !form.image_prompt.trim()} onClick={() => void runAction('image', { prompt: form.image_prompt.trim() })}>{detail.images.length ? '重新生成图片' : '生成图片'}</Button>
@@ -326,7 +349,7 @@ export default function AIContentEdit() {
             <section aria-label="文章图片库" className="min-w-0 space-y-3 border-t pt-4"><h3 className="font-medium">图片库</h3>
               {detail.images.length === 0 ? <p className="text-sm text-secondary">图片库暂无记录，可使用火山生图或普通上传加入图片。</p> : <div className="grid min-w-0 grid-cols-1 gap-4 min-[375px]:grid-cols-2 xl:grid-cols-4">{detail.images.map(image => <div key={image.id} className="min-w-0 border rounded-lg p-3 space-y-2"><img src={image.url} alt={`图库配图 #${image.id}`} className="h-32 w-full object-cover rounded" /><p className="text-xs text-secondary">来源：{imageSourceLabel(image.source)}</p><p className="text-xs text-secondary">模型：{imageModelLabel(image.model)}</p>{image.uploaded_by && <p className="text-xs text-secondary">上传人：{image.uploaded_by}</p>}<p className="text-xs text-secondary">{beijingTime(image.created_at)}</p><details className="text-sm"><summary className="cursor-pointer">查看图片Prompt</summary><p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{image.prompt || '未记录Prompt'}</p></details><Button type="button" className="h-auto min-h-10 max-w-full whitespace-normal" size="sm" variant="outline" disabled={actionDisabled || !canEdit || image.url === content.image} onClick={() => void runAction('attach_image', { image_id: image.id })}>{image.url === content.image ? '当前封面' : '选择为封面'}</Button></div>)}</div>}
             </section>
-            <div className="min-w-0 space-y-2 border-t pt-4"><p className="text-sm text-secondary">一次保存全部中英文、正文、SEO、Prompt及封面修改；保存后必须重新审核。</p><Button type="submit" disabled={disabled || !dirty || !canEdit} className="h-auto min-h-10 max-w-full whitespace-normal gap-2"><Save className="w-4 h-4" />{busy === '保存' ? '保存中…' : '保存内容（重新审核）'}</Button></div>
+            <div className="min-w-0 space-y-2 border-t pt-4"><p className="text-sm text-secondary">一次保存全部中英文、正文、SEO、Prompt及封面修改；请使用上方固定保存栏，保存后必须重新审核。</p><a href="#ai-content-save-bar" className="text-sm text-primary underline">返回保存与解锁操作栏</a></div>
           </CardContent></Card>
         </section>
       </form>

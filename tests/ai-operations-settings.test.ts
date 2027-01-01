@@ -158,8 +158,14 @@ describe('AI settings local component behavior without browser or provider calls
     const forms = nodes(ui.root).filter(node => node.type === 'form');
     expect(forms).toHaveLength(2);
     forms.forEach(form => expect(nodes(form.props.children).filter(node => node.type === 'form')).toHaveLength(0));
-    expect(ui.button('保存非密钥配置').props.form).toBe('ai-service-config');
-    expect(nodes(ui.root).filter(node => node.type === 'Button' && text(node) === '保存非密钥配置')).toHaveLength(1);
+    const saveButtons = nodes(ui.root).filter(node => node.type === 'Button' && text(node) === '保存非密钥配置');
+    expect(saveButtons).toHaveLength(1);
+    expect(saveButtons[0].props.form).toBe('ai-service-config');
+    const saveBar = nodes(ui.root).find(node => node.type === 'div' && String(node.props.className).includes('sticky') && nodes(node.props.children).includes(saveButtons[0]));
+    expect(saveBar).toBeDefined();
+    expect(saveBar!.props.className).toContain('top-[calc(4rem_+_env(safe-area-inset-top)_+_0.5rem)]');
+    expect(saveBar!.props.className).toContain('lg:top-2');
+    expect(text(ui.root)).toContain('请使用页面上方固定栏的“保存非密钥配置”按钮');
     const schedule = ui.find(node => node.type === 'fieldset' && node.props.form === 'ai-service-config');
     for (const field of nodes(schedule).filter(node => ['Input', 'input'].includes(String(node.type)))) expect(field.props.form).toBe('ai-service-config');
   });

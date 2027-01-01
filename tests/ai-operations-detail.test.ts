@@ -72,8 +72,15 @@ describe('AI operations detail: five-step UI-only workflow', () => {
   it('has a single complete-form save; every other in-form button is explicitly non-submitting', () => {
     expect(openings.filter(node => tag(node) === 'form')).toHaveLength(1);
     const buttons = openings.filter(node => tag(node) === 'Button' && inForm(node));
-    expect(buttons.filter(node => attribute(node, 'type') === 'submit')).toHaveLength(1);
-    for (const button of buttons) expect(['button', 'submit']).toContain(attribute(button, 'type'));
+    const saves = openings.filter(node => tag(node) === 'Button' && attribute(node, 'type') === 'submit');
+    expect(saves).toHaveLength(1);
+    expect(inForm(saves[0])).toBe(false);
+    expect(attribute(saves[0], 'form')).toBe('ai-content-edit-form');
+    expect(attribute(openings.find(node => tag(node) === 'form')!, 'id')).toBe('ai-content-edit-form');
+    for (const button of buttons) expect(attribute(button, 'type')).toBe('button');
+    expect(source).toContain('top-[calc(4rem_+_env(safe-area-inset-top)_+_0.5rem)]');
+    expect(source).toContain('lg:top-2');
+    expect(source).toContain('有未保存修改：先保存即可解锁AI');
     const generation = buttons.find(node => attribute(node, 'onClick')?.includes("runAction('image'"))!;
     expect(attribute(generation, 'type')).toBe('button');
     for (let parent = generation.parent; parent; parent = parent.parent) {
@@ -121,6 +128,23 @@ describe('AI operations detail: five-step UI-only workflow', () => {
       "runAction('withdraw')", "runAction('delete', { acknowledge_delete: true })", '.com与.cn',
     ]) expect(source).toContain(text);
     expect(source).not.toMatch(/disabled=\{[^}]*\b(?:text_configured|image_configured|r2_configured)\b/);
+  });
+
+  it('shows precise contextual config gaps without auto-saving, defaults or losing unsaved work', () => {
+    expect(stepSource('text', 'images')).toContain('文字AI配置与按钮说明');
+    expect(stepSource('images', 'review')).toContain('图片AI配置与按钮说明');
+    expect(source).toContain("aiServiceConfigMissing(serviceConfig, 'text')");
+    expect(source).toContain("aiServiceConfigMissing(serviceConfig, 'image')");
+    const links = openings.filter(node => tag(node) === 'Link' && attribute(node, 'target') === '_blank');
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(attribute(link, 'to')).toBe('/admin/ai-content?tab=settings');
+      expect(attribute(link, 'rel')).toBe('noopener noreferrer');
+    }
+    const discard = functionSource('const discardChanges', 'const save =');
+    expect(discard).toContain('window.confirm');
+    expect(discard).toContain('setForm(formFrom(content))');
+    expect(discard).not.toMatch(/aiContentApi|fetch\(|runAction|setContent|setDetail/);
   });
 
   it('keeps all task/version/review/schedule/log records accessible in a final collapsed section', () => {

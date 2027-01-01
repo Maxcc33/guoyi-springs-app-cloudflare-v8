@@ -93,6 +93,16 @@ describe.skipIf(!enabled)(`Volcengine and ordinary upload workflow browser accep
     expect(widths.doc).toBeLessThanOrEqual(widths.actual + 1);
     expect(widths.body).toBeLessThanOrEqual(widths.actual + 1);
   }
+  async function assertUnobscured(page: Page, name: string) {
+    const button = page.getByRole('button', { name, exact: true });
+    await browserExpect(button).toBeInViewport();
+    const hit = await button.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const target = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return !!target && (target === element || element.contains(target));
+    });
+    expect(hit).toBe(true);
+  }
 
   it('creates a local prompt, uploads an ordinary image without an API key, and invalidates review only when choosing a cover', async () => {
     const { context, page } = await pageFor();
@@ -101,8 +111,17 @@ describe.skipIf(!enabled)(`Volcengine and ordinary upload workflow browser accep
     await page.getByRole('button', { name: '生成配图提示词', exact: true }).click();
     const prompt = await page.getByPlaceholder('填写图片主题、风格、构图与禁止出现的元素').inputValue();
     expect(prompt).toContain('不锈钢弹簧'); expect(prompt).toContain('概念'); expect(prompt.length).toBeLessThanOrEqual(4000);
+    for (const name of ['AI整理文章', '一键翻译英文', '生成图片', '提交审核']) await browserExpect(page.getByRole('button', { name, exact: true })).toBeDisabled();
+    await browserExpect(page.getByRole('note', { name: '图片AI配置与按钮说明' })).toContainText('先点击固定栏');
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const save = page.getByRole('button', { name: '保存内容（重新审核）', exact: true });
+    await browserExpect(save).toBeInViewport();
+    expect(await save.evaluate(element => (element as HTMLButtonElement).form?.id)).toBe('ai-content-edit-form');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
     await page.getByRole('button', { name: '保存内容（重新审核）', exact: true }).click();
     await browserExpect(page.getByText('当前版本 v2 · 审核版本 无')).toBeVisible();
+    for (const name of ['AI整理文章', '一键翻译英文', '生成图片', '提交审核']) await browserExpect(page.getByRole('button', { name, exact: true })).toBeEnabled();
+    await browserExpect(page.getByLabel('图片生成Prompt', { exact: true })).toHaveValue(prompt);
     expect((await action('submit_review', 2)).status).toBe(200);
     expect((await action('approve', 2, { acknowledge_warnings: true })).status).toBe(200);
     expect((await action('schedule', 2, { scheduled_at: new Date(Date.now() + 86400000).toISOString() })).status).toBe(200);
@@ -129,6 +148,65 @@ describe.skipIf(!enabled)(`Volcengine and ordinary upload workflow browser accep
     await page.screenshot({ path: `artifacts/ai-image-workflow-${engine}.png`, fullPage: true });
     expect(errors).toEqual([]); await context.close();
   }, 120000);
+
+  it('keeps both unique sticky save buttons unobscured and clickable across seven mobile/tablet/desktop widths', async () => {
+    for (const width of [320, 375, 390, 430, 768, 1024, 1440]) {
+      const { context, page } = await pageFor(width);
+      const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+      await openDetail(page);
+      const version = (db.sqlite.prepare('SELECT version FROM ai_contents WHERE id=?').get(contentId) as any).version;
+      await page.getByLabel('中文标题', { exact: true }).fill(`合成弹簧保存测试${width}`);
+      await page.getByRole('button', { name: '生成配图提示词', exact: true }).click();
+      const prompt = await page.getByLabel('图片生成Prompt', { exact: true }).inputValue();
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await assertUnobscured(page, '保存内容（重新审核）');
+      await assertFits(page);
+      await page.screenshot({ path: `artifacts/ai-prompt-sticky-${engine}-${width}.png` });
+      await page.getByRole('button', { name: '保存内容（重新审核）', exact: true }).click();
+      await browserExpect(page.getByText(`当前版本 v${version + 1} · 审核版本 无`, { exact: true })).toBeVisible();
+      await browserExpect(page.getByLabel('图片生成Prompt', { exact: true })).toHaveValue(prompt);
+      await browserExpect(page.getByRole('button', { name: '生成图片', exact: true })).toBeEnabled();
+      await page.goto(`${base}/admin/ai-content?tab=settings`);
+      await page.getByRole('button', { name: '一键填入火山文本与图片预设', exact: true }).click();
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await assertUnobscured(page, '保存非密钥配置');
+      await assertFits(page);
+      await page.getByRole('button', { name: '保存非密钥配置', exact: true }).click();
+      await browserExpect(page.getByRole('status').filter({ hasText: '非密钥配置已保存' })).toBeVisible();
+      expect(errors).toEqual([]); await context.close();
+    }
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  }, 120000);
+
+  it('preserves unsaved prompt after save failure and discards only after confirmation without changing the server', async () => {
+    const { context, page } = await pageFor(320);
+    await openDetail(page);
+    const initial: any = db.sqlite.prepare('SELECT * FROM ai_contents WHERE id=?').get(contentId);
+    await page.getByRole('button', { name: '生成配图提示词', exact: true }).click();
+    const prompt = await page.getByLabel('图片生成Prompt', { exact: true }).inputValue();
+    await page.route(`**/api/admin/ai-content/${contentId}`, route => route.request().method() === 'PUT'
+      ? route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: '合成保存冲突，请重新确认版本' }) }) : route.fallback());
+    await page.getByRole('button', { name: '保存内容（重新审核）', exact: true }).click();
+    await browserExpect(page.getByRole('alert')).toContainText('HTTP 409');
+    await browserExpect(page.getByLabel('图片生成Prompt', { exact: true })).toHaveValue(prompt);
+    await browserExpect(page.getByRole('button', { name: '生成图片', exact: true })).toBeDisabled();
+    await browserExpect(page.getByRole('button', { name: '保存内容（重新审核）', exact: true })).toBeEnabled();
+    page.removeAllListeners('dialog');
+    page.once('dialog', dialog => void dialog.dismiss());
+    await page.getByRole('button', { name: '放弃未保存修改', exact: true }).click();
+    await browserExpect(page.getByLabel('图片生成Prompt', { exact: true })).toHaveValue(prompt);
+    const dialogs: string[] = [];
+    page.once('dialog', dialog => { dialogs.push(dialog.message()); void dialog.accept(); });
+    await page.getByRole('button', { name: '放弃未保存修改', exact: true }).click();
+    expect(dialogs[0]).toContain('确认放弃');
+    await browserExpect(page.getByLabel('图片生成Prompt', { exact: true })).toHaveValue(initial.image_prompt);
+    await browserExpect(page.getByRole('button', { name: '生成图片', exact: true })).toBeEnabled();
+    await browserExpect(page.getByRole('button', { name: '保存内容（重新审核）', exact: true })).toBeDisabled();
+    expect(db.sqlite.prepare('SELECT * FROM ai_contents WHERE id=?').get(contentId)).toEqual(initial);
+    expect(db.sqlite.prepare('SELECT COUNT(*) AS n FROM ai_tasks').get()?.n).toBe(0);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    await assertFits(page); await context.close();
+  }, 60000);
 
   it('preserves visible prompt text when clipboard copying is denied and shows five ordered workflow sections without external generator links', async () => {
     const { context, page } = await pageFor(320);
@@ -281,8 +359,14 @@ describe.skipIf(!enabled)(`Volcengine and ordinary upload workflow browser accep
       return new Response(new Uint8Array(Buffer.from(png, 'base64')), { headers: { 'Content-Type': 'image/png' } });
     });
     const { context, page } = await pageFor(); await openDetail(page);
-    await page.getByRole('button', { name: '生成图片', exact: true }).click();
+    await page.getByRole('button', { name: '生成配图提示词', exact: true }).click();
+    await browserExpect(page.getByRole('button', { name: '生成图片', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: '保存内容（重新审核）', exact: true }).click();
     await browserExpect(page.getByText('当前版本 v2 · 审核版本 无')).toBeVisible();
+    await browserExpect(page.getByRole('button', { name: '生成图片', exact: true })).toBeEnabled();
+    expect(spy).not.toHaveBeenCalled();
+    await page.getByRole('button', { name: '生成图片', exact: true }).click();
+    await browserExpect(page.getByText('当前版本 v3 · 审核版本 无')).toBeVisible();
     await browserExpect(page.getByRole('button', { name: '重新生成图片', exact: true })).toBeVisible();
     expect(spy).toHaveBeenCalledTimes(2);
     const payload = JSON.parse(String(spy.mock.calls[0][1]?.body));
