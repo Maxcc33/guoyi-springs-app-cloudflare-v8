@@ -258,10 +258,19 @@ async function apiJSON(
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
-      redirect: "error",
+      // `error` is unavailable on older Cloudflare compatibility dates and
+      // rejects before sending the request. `manual` works there and never
+      // forwards credentials; redirect responses are explicitly rejected below.
+      redirect: "manual",
     });
   } catch {
     throw new ContentError(path === "/images/generations" ? "图片请求中断或超时，生成与计费结果未知；请先核对任务和服务商记录，不要自动重试" : "AI 服务请求失败或超时", 502);
+  }
+  if ([301, 302, 303, 307, 308].includes(response.status)) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new ContentError(path === "/images/generations"
+      ? `图片服务返回重定向（HTTP ${response.status}），已阻止跳转；生成与计费结果未知，请核对服务地址与任务记录，不自动重试`
+      : `AI 文本服务返回重定向（HTTP ${response.status}），已阻止跳转且未自动重试；请核对文本服务根地址`, 502);
   }
   let text: string;
   try { text = await limitedText(response, 16 * 1024 * 1024); }
@@ -626,9 +635,13 @@ export async function generateImage(
       const url = publicHTTPS(item.url);
       const res = await fetch(url, {
         signal: AbortSignal.timeout(30000),
-        redirect: "error",
+        // Keep old Cloudflare runtimes supported without following signed-URL hops.
+        redirect: "manual",
       });
-      if (!res.ok) throw new Error("download HTTP failure");
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        throw new Error("download HTTP failure");
+      }
       if (Number(res.headers.get("content-length") || 0) > 5 * 1024 * 1024)
         throw new ContentError("图片超过 5MB", 502);
       const reader = res.body?.getReader();

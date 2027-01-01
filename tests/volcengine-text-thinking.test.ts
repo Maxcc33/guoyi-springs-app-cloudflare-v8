@@ -59,7 +59,7 @@ describe.each(['organize', 'translate'] as const)('Volcengine %s request thinkin
     expect(request.messages[1].role).toBe('user');
     expect(JSON.stringify(request)).not.toContain(env.AI_TEXT_API_KEY);
     expect(init!.headers).toMatchObject({ Authorization: `Bearer ${env.AI_TEXT_API_KEY}`, 'Content-Type': 'application/json' });
-    expect(init!.redirect).toBe('error');
+    expect(init!.redirect).toBe('manual');
     expect(init!.signal).toBeInstanceOf(AbortSignal);
     expect(result.fields).toMatchObject(english);
     expect(result.model).toBe(model);
