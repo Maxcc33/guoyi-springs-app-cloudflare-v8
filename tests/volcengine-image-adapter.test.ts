@@ -122,7 +122,7 @@ describe('Volcengine single-image request and bytes', () => {
     expect(payload.prompt).toContain('合成弹簧概念配图');
     expect(payload.prompt).toContain('不要虚构真实厂房');
     expect(payload.prompt).toContain('概念示意图');
-    expect(init?.redirect).toBe('error');
+    expect(init?.redirect).toBe('manual');
     expect((init?.headers as any).Authorization).toBe(`Bearer ${env.AI_IMAGE_API_KEY}`);
     expect(timeout).toHaveBeenCalledWith(180000);
     expect(timeout).toHaveBeenCalledWith(30000);
@@ -156,7 +156,7 @@ describe('Volcengine single-image request and bytes', () => {
     expect(result.mime).toBe('image/jpeg');
     expect(spy.mock.calls[1][0]).toBe(signedURL);
     expect(spy.mock.calls[1][1]?.headers).toBeUndefined();
-    expect(spy.mock.calls[1][1]?.redirect).toBe('error');
+    expect(spy.mock.calls[1][1]?.redirect).toBe('manual');
     expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({ output_format: 'jpeg', background: 'opaque' });
   });
 

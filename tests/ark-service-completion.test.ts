@@ -191,14 +191,14 @@ describe('Ark configuration diagnostics and exact public roots', () => {
 });
 
 describe('Ark positive Chat and image paths without migration or repeated billing', () => {
-  it.each(['process', 'translate'])('%s uses canonical Chat endpoint, JSON, Bearer, redirect:error and disabled thinking', async action => {
+  it.each(['process', 'translate'])('%s uses canonical Chat endpoint, JSON, Bearer, redirect:manual and disabled thinking', async action => {
     configure(); env.AI_TEXT_BASE_URL = `${root}/responses/`;
     fetchMock.mockResolvedValueOnce(chat({ ...chinese, ...english, category_zh: '技术文章' }));
     const id = fixture();
     const result = await api(`/${id}/action`, 'POST', { action, version: 1 }); expect(result.status).toBe(200);
     expect(row(id)).toMatchObject({ ...chinese, ...english, version: 2, status: 'draft', reviewed_version: null });
     const [url, init] = fetchMock.mock.calls[0]; expect(url).toBe(`${root}/chat/completions`);
-    expect(init).toMatchObject({ method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${textKey}`, 'Content-Type': 'application/json' } });
+    expect(init).toMatchObject({ method: 'POST', redirect: 'manual', headers: { Authorization: `Bearer ${textKey}`, 'Content-Type': 'application/json' } });
     const payload = JSON.parse(String(init?.body));
     expect(payload).toMatchObject({ model: textModel, thinking: { type: 'disabled' }, response_format: { type: 'json_object' } });
     expect(payload.messages).toHaveLength(2); expect(payload).not.toHaveProperty('input');
@@ -226,9 +226,9 @@ describe('Ark positive Chat and image paths without migration or repeated billin
     const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(payload).toMatchObject({ model: imageModel, output_format: 'png', stream: false, response_format: 'url', size: '2K' });
     for (const unsupported of ['thinking', 'image', 'layer_decomposition', 'sequential_image_generation', 'n']) expect(payload).not.toHaveProperty(unsupported);
-    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: 'error', headers: { Authorization: `Bearer ${imageKey}` } });
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: 'manual', headers: { Authorization: `Bearer ${imageKey}` } });
     expect(fetchMock.mock.calls[1][0]).toBe(signedURL); expect(fetchMock.mock.calls[1][1]?.headers).toBeUndefined();
-    expect(fetchMock.mock.calls[1][1]?.redirect).toBe('error');
+    expect(fetchMock.mock.calls[1][1]?.redirect).toBe('manual');
     expect((await api(`/${id}/action`, 'POST', body)).status).toBe(200); expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(db.sqlite.prepare('SELECT COUNT(*) n FROM ai_images WHERE content_id=?').get(id)?.n).toBe(1);
     expect(task(id).output_snapshot).not.toContain('synthetic-url-signature');
@@ -247,6 +247,30 @@ const errors = [
 ] as const;
 
 describe('Ark safe text diagnostics and no automatic retries', () => {
+  it.each([301, 302, 303, 307, 308])('refuses HTTP %s text redirects without forwarding credentials, retrying or overwriting English', async status => {
+    configure();
+    fetchMock.mockResolvedValueOnce(new Response(`${textKey} ${signedURL}`, { status, headers: { Location: `https://redirect.example.test/private?secret=${textKey}` } }));
+    const id = fixture({ status: 'scheduled', reviewed_version: 1, reviewed_by: 1, reviewed_at: '2027-01-01T00:00:00.000Z', scheduled_at: '2027-01-02T00:00:00.000Z' }), before = row(id);
+    const result = await api(`/${id}/action`, 'POST', { action: 'translate', version: 1 });
+    expect(result.status).toBe(502);
+    const error = await result.text();
+    expect(error).toContain(`HTTP ${status}`); expect(error).toContain('已阻止跳转');
+    expect(error).not.toContain(textKey); expect(error).not.toContain('redirect.example.test');
+    expect(task(id).error).toContain('未自动重试'); expect(task(id).output_snapshot || '').not.toContain(textKey);
+    expect(row(id)).toMatchObject({ ...chinese, ...english, version: before.version, status: 'failed' });
+    expect(row(id)).toMatchObject({ reviewed_version: null, reviewed_by: null, reviewed_at: null, scheduled_at: null });
+    expect(fetchMock).toHaveBeenCalledTimes(1); expect(fetchMock.mock.calls[0][1]?.redirect).toBe('manual');
+  });
+
+  it('refuses an image API redirect even with a plausible image response, without downloading or repeating generation', async () => {
+    configure();
+    fetchMock.mockResolvedValueOnce(Response.json({ data: [{ url: signedURL }] }, { status: 307, headers: { Location: signedURL } }));
+    const error = await failure(() => generateImage(env, complete, '合成概念图'));
+    expect(error.message).toContain('已阻止跳转'); expect(error.message).toContain('计费结果未知');
+    expect(error.message).not.toContain('signature'); expect(error.outputSnapshot || '').not.toContain(imageKey);
+    expect(fetchMock).toHaveBeenCalledTimes(1); expect(fetchMock.mock.calls[0][1]?.redirect).toBe('manual');
+  });
+
   it.each(errors)('HTTP %s %s returns safe diagnosis and nonsecret troubleshooting identifiers', async (status, code, hint) => {
     configure();
     fetchMock.mockResolvedValueOnce(Response.json({ error: { code, message: `${textKey} Bearer synthetic-other-secret ${signedURL}` } }, { status, headers: { 'x-request-id': 'synthetic-request-123' } }));
