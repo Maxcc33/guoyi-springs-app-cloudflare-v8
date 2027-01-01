@@ -78,14 +78,14 @@ describe('Manual image upload validation and audit labels', () => {
     expect(validateImageFile(file('spring.png', MAX_IMAGE_FILE_BYTES + 1))).toContain('5MB');
     for (const candidate of [file('spring.gif', 100, 'image/gif'), file('spring.svg', 100, 'image/svg+xml'), file('spring.exe'), file('spring.png', 100, 'application/pdf')]) expect(validateImageFile(candidate)).toContain('仅支持');
   });
-  it('distinguishes both manual sources and API generated images', () => {
-    expect(imageSourceLabel('chatgpt_manual')).toContain('ChatGPT手工');
+  it('preserves neutral historical labels and distinguishes uploads from generated images', () => {
+    expect(imageSourceLabel('chatgpt_manual')).toContain('历史手工生成上传');
     expect(imageSourceLabel('chatgpt_manual')).toContain('非公司实拍');
     expect(imageSourceLabel('manual_upload')).toContain('管理员实拍');
     expect(imageSourceLabel('manual_upload')).toContain('需核实');
     expect(imageSourceLabel('api')).toContain('API后台生成');
   });
-  it('does not pretend legacy or unknown images came from ChatGPT or a known model', () => {
+  it('does not pretend legacy or unknown images came from a known provider or model', () => {
     for (const source of [undefined, '', 'legacy']) expect(imageSourceLabel(source)).toBe('历史图片（来源未记录）');
     expect(imageSourceLabel('future_source')).toBe('未知来源（需核实）');
     expect(imageModelLabel()).toBe('未记录模型');
@@ -106,7 +106,7 @@ describe('Image workflow integration contract', () => {
     expect(edit).toContain('placeholder="填写图片主题、风格、构图与禁止出现的元素"');
     expect(edit).toContain("'重新生成图片' : '生成图片'");
     expect(edit).toContain('aria-label="上传配图文件"');
-    expect(edit).toContain('aria-label="配图来源"');
+    expect(edit).toContain("useState<ManualImageSource>('manual_upload')");
     expect(edit).toContain('上传并加入图片库');
     expect(edit).toContain('library_only: true');
     expect(edit).toContain('{ image_id: image.id }');
@@ -119,19 +119,14 @@ describe('Image workflow integration contract', () => {
     expect(edit).toContain('未自动重试');
     expect(edit).toContain("latestTaskIsImage(detail?.tasks || [])");
     expect(edit).not.toMatch(/disabled=\{[^}]*image_configured/);
-    expect(edit).toContain('href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer"');
+    expect(edit).not.toMatch(/ChatGPT|OpenAI|chatgpt\.com|developers\.openai\.com/);
     expect(edit).toContain('复制失败：请在仍然可见的');
   });
-  it('sets only non-model OpenAI preset fields and exposes the official documentation', () => {
-    const preset = settings.slice(settings.indexOf('const applyOpenAIImagesPreset'), settings.indexOf('return <div'));
-    expect(preset).toContain("image_adapter: 'openai'");
-    expect(preset).toContain("image_base_url: 'https://api.openai.com/v1'");
-    expect(preset).toContain("image_size: '1536x1024'");
-    expect(preset).toContain("image_quality: 'medium'");
-    expect(preset).toContain("image_format: 'jpeg'");
-    expect(preset).not.toMatch(/(?:text|image)_model:/);
-    expect(settings).toContain('https://developers.openai.com/api/docs/guides/image-generation');
-    expect(settings).toContain('兼容模式默认不发送尺寸、质量、格式额外参数');
-    expect(settings).toContain('ChatGPT会员不替代API Key');
+  it('offers only explicit Volcengine presets without old branded links or password fields', () => {
+    expect(settings).toContain('火山引擎Seedream预设');
+    expect(settings).toContain('一键填入火山文本与图片预设');
+    expect(settings).toContain('https://docs.volcengine.com/docs/ark/image-generation-api');
+    expect(settings).not.toMatch(/ChatGPT|OpenAI|chatgpt\.com|developers\.openai\.com|applyOpenAIImagesPreset/);
+    expect(settings).not.toMatch(/type=["']password["']/);
   });
 });

@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { aiContentApi, AIContent as Content, AIImportResult, AIListParams, AIStatus, AI_STATUSES, AI_CATEGORIES, AILog, beijingTime, errorMessage, stringList } from '@/lib/aiContentApi';
 import AIContentSettings from './AIContentSettings';
+import AIWorkflowSteps from '@/components/admin/AIWorkflowSteps';
 
 const selectClass = 'h-10 w-full min-w-0 max-w-full rounded-md border border-input bg-background px-3 text-sm';
 type ImportRow = { filename: string; progress: number; state: 'waiting' | 'uploading' | 'success' | 'duplicate' | 'failed'; result?: AIImportResult; error?: string };
@@ -83,24 +84,22 @@ export default function AIContent() {
 
   return <div className="min-w-0 w-full space-y-6 p-4 [overflow-wrap:anywhere] sm:p-6 lg:p-8 [&_input]:min-w-0 [&_textarea]:min-w-0">
     <div className="flex flex-wrap items-center justify-between gap-4">
-      <div className="min-w-0 w-full sm:w-auto sm:flex-1"><h1 className="text-2xl font-bold text-industrial-dark sm:text-3xl">AI内容运营中心</h1><p className="text-secondary mt-1">导入素材 → 整理编辑 → 人工审核 → 排期发布；AI整理不会自动发布。</p></div>
-      <Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={loading} onClick={() => void load()}><RefreshCw className="w-4 h-4 mr-2" />刷新状态</Button>
+      <div className="min-w-0 w-full sm:w-auto sm:flex-1"><h1 className="text-2xl font-bold text-industrial-dark sm:text-3xl">AI内容运营中心</h1><p className="text-sm text-secondary mt-1">从Word素材开始，逐篇完成整理、配图、审核与发布。</p></div>
+      <Button type="button" className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" onClick={() => setTab('settings')}>一次性配置：火山AI / 企业事实 / 排期</Button>
     </div>
+    <AIWorkflowSteps currentStep={1} interactive={false} />
     {error && <div role="alert" className="min-w-0 flex gap-2 bg-red-50 text-red-600 p-4 rounded-lg"><AlertCircle className="w-5 h-5 shrink-0" />{error}</div>}
-    <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-      {(Object.entries(AI_STATUSES) as [AIStatus, string][]).map(([status, label]) => <button type="button" key={status} onClick={() => { setTab('materials'); setFilters(f => ({ ...f, status })); setQuery(q => ({ ...q, status, page: 1 })); }} className={`min-w-0 text-left rounded-lg bg-white shadow-sm p-4 border ${query.status === status ? 'border-primary' : 'border-transparent'}`}>
-        <p className="text-sm text-secondary">{label}</p><p className="text-2xl font-bold mt-1">{stats ? stats[status] ?? 0 : '—'}</p>
-      </button>)}
-    </div>
     <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3" role="tablist" aria-label="运营模块">
       {[['materials', '素材管理 / Word导入'], ['logs', '聚合发布日志'], ['settings', '企业事实 / AI与排期配置']].map(([key, label]) => <Button className="h-auto min-h-10 max-w-full whitespace-normal w-full min-w-0" key={key} role="tab" aria-selected={tab === key} variant={tab === key ? 'default' : 'outline'} onClick={() => setTab(key)}>{label}</Button>)}
     </div>
     {tab === 'materials' && <>
       <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 p-4 sm:p-6"><CardTitle className="min-w-0 text-xl leading-snug sm:text-2xl">批量导入Word素材</CardTitle></CardHeader><CardContent className="min-w-0 space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
+        <h2 className="text-sm font-medium text-primary">第1步 · 导入原始素材</h2>
         <p className="text-sm text-secondary">每批最多30份DOCX，逐份上传与解析；重复文件由服务端内容哈希判定。请保持页面打开至完成。上传100%后仍需等待解析结果。</p>
-        <p className="text-sm text-amber-800">{sourceMessage} 管理员须在Cloudflare Pages配置server-only CONTENT_SOURCE_ENCRYPTION_KEY（32字节加密密钥，编码遵循部署说明），本页不输入密钥。原Word加密保存，不通过公共R2链接暴露。</p>
+        <p className="text-sm text-amber-800">{sourceMessage}</p>
+        <details className="rounded-lg border p-3 text-sm text-secondary"><summary className="cursor-pointer font-medium">原Word保存与管理员配置说明</summary><p className="mt-2">管理员须在Cloudflare Pages配置server-only CONTENT_SOURCE_ENCRYPTION_KEY（32字节加密密钥，编码遵循部署说明），本页不输入密钥。原Word加密保存，不通过公共R2链接暴露。</p></details>
         <input ref={fileInput} type="file" multiple accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={importing} className="hidden" onChange={e => void importFiles(Array.from(e.target.files || []))} />
-        <Button disabled={importing} onClick={() => fileInput.current?.click()} className="h-auto min-h-10 max-w-full whitespace-normal gap-2"><Upload className="w-4 h-4" />{importing ? `正在导入 ${completed + 1}/${rows.length}` : '选择Word文件并导入'}</Button>
+        <Button disabled={importing} onClick={() => fileInput.current?.click()} className="h-auto min-h-10 max-w-full whitespace-normal gap-2"><Upload className="w-4 h-4" />{importing ? completed === rows.length ? '导入完成，正在刷新素材库…' : `正在导入 ${completed + 1}/${rows.length}` : '选择Word文件并导入'}</Button>
         {importError && <p role="alert" className="text-red-600">{importError}</p>}
         {rows.length > 0 && <div className="space-y-3">
           <p className="text-sm">完成 {completed}/{rows.length}；成功 {rows.filter(r => r.state === 'success').length}；重复 {rows.filter(r => r.state === 'duplicate').length}；失败 {rows.filter(r => r.state === 'failed').length}</p>
@@ -115,6 +114,7 @@ export default function AIContent() {
         </div>}
       </CardContent></Card>
       <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 p-4 sm:p-6"><CardTitle className="min-w-0 text-xl leading-snug sm:text-2xl">素材库（{error ? '读取失败' : `共 ${total} 份`}）</CardTitle></CardHeader><CardContent className="min-w-0 space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><h2 className="text-sm font-medium text-primary">继续第2—5步 · 选择一篇素材进入详情</h2><p className="mt-1 text-sm text-secondary">在详情中依次整理与翻译、配图、人工审核、排期发布；AI整理不会自动发布。</p></div><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={loading} onClick={() => void load()}><RefreshCw className="w-4 h-4 mr-2" />刷新状态</Button></div>
         <form className="grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:flex xl:flex-wrap" onSubmit={e => {
           e.preventDefault();
           if (filters.from && filters.to && filters.from > filters.to) { setError('开始日期不能晚于结束日期'); return; }
@@ -134,6 +134,9 @@ export default function AIContent() {
         </div>)}</div>}
         <div className="flex flex-wrap justify-center items-center gap-2 sm:gap-3"><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={loading || page <= 1} onClick={() => setQuery(q => ({ ...q, page: page - 1 }))}>上一页</Button><span className="text-sm">{page} / {pages}</span><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={loading || page >= pages} onClick={() => setQuery(q => ({ ...q, page: page + 1 }))}>下一页</Button></div>
       </CardContent></Card>
+      <section aria-label="素材状态统计" className="min-w-0 rounded-lg border bg-white p-4"><h2 className="mb-3 text-sm font-medium text-secondary">状态概览 · 点击筛选素材</h2><div className="flex min-w-0 flex-wrap gap-2">
+        {(Object.entries(AI_STATUSES) as [AIStatus, string][]).map(([status, label]) => <button type="button" key={status} onClick={() => { setFilters(f => ({ ...f, status })); setQuery(q => ({ ...q, status, page: 1 })); }} className={`min-w-0 rounded-md border px-3 py-2 text-sm ${query.status === status ? 'border-primary bg-primary/5' : 'border-gray-200'}`}><span className="text-secondary">{label}</span><span className="ml-2 font-semibold">{stats ? stats[status] ?? 0 : '—'}</span></button>)}
+      </div></section>
     </>}
     {tab === 'logs' && <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 p-4 sm:p-6"><CardTitle className="min-w-0 text-xl leading-snug sm:text-2xl">聚合发布日志</CardTitle><Button className="h-auto min-h-10 max-w-full whitespace-normal" variant="outline" disabled={logsLoading} onClick={() => void loadLogs()}>刷新日志</Button></CardHeader><CardContent className="min-w-0 p-4 pt-0 sm:p-6 sm:pt-0">
       {logsError && <p role="alert" className="text-red-600 mb-4">{logsError}</p>}

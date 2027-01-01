@@ -39,10 +39,10 @@ pnpm exec wrangler d1 execute guoyi-messages --remote --file migrations/0002_ai_
 | ADMIN_JWT_SECRET | Secret | 保留现有签名密钥，不因本次升级随意轮换 |
 | R2_PUBLIC_URL | 非密钥环境变量 | 现有媒体桶的HTTPS公开地址 |
 | CONTENT_SOURCE_ENCRYPTION_KEY | Secret | DOCX原件持久AES-GCM加密，32字节，hex或base64编码 |
-| AI_TEXT_API_KEY | Secret，可暂不设置 | OpenAI-compatible文章整理服务密钥 |
-| AI_TEXT_BASE_URL | 非密钥变量或后台配置 | 文本服务API根地址，服务商要求时包含 `/v1` |
+| AI_TEXT_API_KEY | Secret，可暂不设置 | 火山文字整理与翻译服务密钥 |
+| AI_TEXT_BASE_URL | 非密钥变量或后台配置 | 文本服务API根地址，火山使用 `https://ark.cn-beijing.volces.com/api/v3` |
 | AI_TEXT_MODEL | 非密钥变量或后台配置 | 服务商实际支持的模型ID |
-| AI_IMAGE_API_KEY | 独立Secret，可暂不设置 | OpenAI-compatible图片生成服务密钥 |
+| AI_IMAGE_API_KEY | 独立Secret，可暂不设置 | 火山 Seedream 图片生成服务密钥 |
 | AI_IMAGE_BASE_URL | 非密钥变量或后台配置 | 图片服务API根地址 |
 | AI_IMAGE_MODEL | 非密钥变量或后台配置 | 服务商实际支持的图片模型ID |
 | ADMIN_LEGACY_BOOTSTRAP_HASH | 可选Secret | 仅特定历史初始化账号显式迁移 |

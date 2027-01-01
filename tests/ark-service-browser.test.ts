@@ -93,10 +93,12 @@ describe.skipIf(!enabled)(`Ark service frontend browser contracts (${engine}, he
     await page.goto(`${base}/admin/ai-content?tab=settings`);
     await browserExpect(page.getByLabel('文本模型', { exact: true })).toBeVisible();
     expect(await page.getByLabel('文本模型', { exact: true }).inputValue()).toBe('');
+    await page.getByText('仅配置一个服务（保留另一项配置）', { exact: true }).click();
     await page.getByRole('button', { name: '火山引擎文本预设', exact: true }).click();
     await browserExpect(page.getByLabel('文本模型', { exact: true })).toHaveValue(VOLCENGINE_TEXT_MODEL);
     await browserExpect(page.getByLabel('文本API地址', { exact: true })).toHaveValue(VOLCENGINE_TEXT_BASE_URL);
-    await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue(original.image_model);
+    expect(await page.getByLabel('图片模型', { exact: true }).count()).toBe(0);
+    expect(JSON.parse(String(db.sqlite.prepare('SELECT config_json FROM ai_config WHERE id=1').get()?.config_json))).toEqual(original);
     await browserExpect(page.getByRole('status').filter({ hasText: '已预填火山引擎文本配置' })).toContainText('尚未保存/未调用API');
     await page.getByRole('button', { name: '一键填入火山文本与图片预设', exact: true }).click();
     await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('doubao-seedream-5-5-261028');

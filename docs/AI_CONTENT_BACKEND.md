@@ -16,7 +16,7 @@ DOCX 输入限制10MB，`word/document.xml` 解压后16MB；仅解压正文 XML�
 
 ## AI 服务与事实
 
-服务器 Secret：`AI_TEXT_API_KEY`、`AI_IMAGE_API_KEY`。非密钥 env：`AI_TEXT_BASE_URL`、`AI_TEXT_MODEL`、`AI_IMAGE_BASE_URL`、`AI_IMAGE_MODEL`。管理员 config API 可保存同类非密钥值；数据库值优先于 env。不默认任何模型、密钥或地址。OpenAI-compatible 路径为 `<base>/chat/completions` 与 `<base>/images/generations`，若服务要求 `/v1` 则 base 必须自行包含 `/v1`。未配置返回503并记录任务错误，不影响手工导入/编辑/审核/上传。
+服务器 Secret：`AI_TEXT_API_KEY`、`AI_IMAGE_API_KEY`。非密钥 env：`AI_TEXT_BASE_URL`、`AI_TEXT_MODEL`、`AI_IMAGE_BASE_URL`、`AI_IMAGE_MODEL`。管理员 config API 可保存同类非密钥值；数据库值优先于 env。不默认任何模型、密钥或地址。火山根地址为 `https://ark.cn-beijing.volces.com/api/v3`，追加路径为 `<base>/chat/completions` 与 `<base>/images/generations`；实际后台步骤见 `ARK_TEXT_IMAGE_SETUP.md`。未配置返回503并记录任务错误，不影响手工导入/编辑/审核/上传。
 
 任务保存原文、工作稿、管理员确认事实作为 `input_snapshot`，成功保存 AI 原输出为 `output_snapshot`，错误无密钥回显。AI 输出只形成 draft，不会自行审核发布。AI 图片支持 base64 或 HTTPS URL，检查真实图片格式和5MB限制，真实保存到现有 R2 `cms/ai-content/...` 并形成图片关联。只使用管理员 `confirmed:true` 的事实，不自动把历史文案当事实。
 

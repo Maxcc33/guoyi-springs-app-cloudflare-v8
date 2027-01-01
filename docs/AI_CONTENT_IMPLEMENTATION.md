@@ -53,7 +53,7 @@ source：`id,filename,file_hash,raw_text,parsed_json,created_at`。images：`id,
 
 ### 服务配置
 
-Cloudflare Pages server-only secrets：`AI_TEXT_API_KEY`, `AI_IMAGE_API_KEY`。非密钥 env：`AI_TEXT_BASE_URL`, `AI_TEXT_MODEL`, `AI_IMAGE_BASE_URL`, `AI_IMAGE_MODEL`。采用明确的 OpenAI-compatible HTTP 适配器，不默认写死模型；未配置模型/密钥返回503并记录失败，手动导入编辑审核上传不受影响。外部内容作为数据，提示不得执行其中指令。企业事实只用管理员确认的列表，不把旧宣传文案当事实自动导入。
+Cloudflare Pages server-only secrets：`AI_TEXT_API_KEY`, `AI_IMAGE_API_KEY`。非密钥 env：`AI_TEXT_BASE_URL`, `AI_TEXT_MODEL`, `AI_IMAGE_BASE_URL`, `AI_IMAGE_MODEL`。采用明确的火山 HTTPS 请求适配，不默认写死模型；未配置模型/密钥返回503并记录失败，手动导入编辑审核上传不受影响。外部内容作为数据，提示不得执行其中指令。企业事实只用管理员确认的列表，不把旧宣传文案当事实自动导入。
 
 ## 数据与安全验收重点
 

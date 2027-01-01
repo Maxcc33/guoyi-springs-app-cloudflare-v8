@@ -34,6 +34,7 @@ import {
 } from "./ai-content-ai";
 import { attachImage, assertLibraryImage, imageTask, imageView } from "./ai-content-images";
 import { publishSchedule } from "./ai-content-publisher";
+import { assertActiveAIService } from "./ai-content-services";
 type Admin = { id: number; username: string };
 const actor = (a: Admin) => `${a.id}:${a.username}`;
 async function getContent(env: AIContentEnv, id: number): Promise<ContentRow> {
@@ -381,6 +382,7 @@ async function aiTask(
   let started = false;
   try {
     configuredService(config, env, "text");
+    assertActiveAIService(config, "text");
     const r = await env.DB.batch([
       env.DB.prepare(
         "UPDATE ai_contents SET status='processing',reviewed_version=NULL,reviewed_by=NULL,reviewed_at=NULL,scheduled_at=NULL,operation_token=?,updated_at=? WHERE id=? AND version=? AND operation_token IS ? AND NOT EXISTS(SELECT 1 FROM news n WHERE n.ai_content_id=ai_contents.id AND n.published=1) AND status NOT IN ('published','archived','processing')",

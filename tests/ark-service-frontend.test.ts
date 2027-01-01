@@ -126,7 +126,7 @@ describe('Config API save allowlist', () => {
 describe('Settings and edit UI contracts', () => {
   it('provides the exact explicit presets with no paid calls or automatic save', () => {
     for (const text of ['火山引擎文本预设', '一键填入火山文本与图片预设', '火山引擎Seedream预设', '尚未保存/未调用API', '预填不代表鉴权或模型可用']) expect(settings).toContain(text);
-    const prefill = settings.slice(settings.indexOf('const applyVolcengineTextsPreset'), settings.indexOf('const applyOpenAIImagesPreset'));
+    const prefill = settings.slice(settings.indexOf('const applyVolcengineTextsPreset'), settings.indexOf('return <div'));
     expect(prefill).toContain('applyVolcengineImagePreset(applyVolcengineTextPreset(old))');
     expect(prefill).not.toContain('aiContentApi.');
   });

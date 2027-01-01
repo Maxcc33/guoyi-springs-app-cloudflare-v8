@@ -12,7 +12,7 @@ const engine = process.env.BROWSER_ENGINE === 'webkit' ? 'webkit' : 'chromium';
 const base = 'http://127.0.0.1:3000';
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
 
-describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${engine})`, () => {
+describe.skipIf(!enabled)(`Volcengine and ordinary upload workflow browser acceptance (${engine})`, () => {
   let browser: Browser, db: SQLiteD1, env: any, token: string, contentId: number;
   let server: Server, bridge: string;
   beforeAll(async () => {
@@ -51,6 +51,7 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     browser = engine === 'webkit' ? await webkit.launch({ headless: true }) : await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
   });
   beforeEach(async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected external fetch: image browser tests are closed'));
     db = new SQLiteD1(); db.migrate();
     env = { DB: db.asD1(), R2: fakeR2(), ADMIN_JWT_SECRET: 'image-browser-test-only', R2_PUBLIC_URL: 'https://media.example.com' };
     token = await createToken({ id: 1, username: 'admin' }, env.ADMIN_JWT_SECRET);
@@ -93,7 +94,7 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     expect(widths.body).toBeLessThanOrEqual(widths.actual + 1);
   }
 
-  it('creates a local prompt, uploads a ChatGPT image without an API key, and invalidates review only when choosing a cover', async () => {
+  it('creates a local prompt, uploads an ordinary image without an API key, and invalidates review only when choosing a cover', async () => {
     const { context, page } = await pageFor();
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await openDetail(page);
@@ -106,7 +107,7 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     expect((await action('approve', 2, { acknowledge_warnings: true })).status).toBe(200);
     expect((await action('schedule', 2, { scheduled_at: new Date(Date.now() + 86400000).toISOString() })).status).toBe(200);
     await page.reload();
-    await page.getByLabel('上传配图文件', { exact: true }).setInputFiles({ name: 'ChatGPT-spring.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    await page.getByLabel('上传配图文件', { exact: true }).setInputFiles({ name: 'synthetic-spring.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
     await page.getByRole('button', { name: '上传并加入图片库', exact: true }).click();
     try { await browserExpect(page.getByRole('button', { name: '选择为封面', exact: true })).toHaveCount(1); }
     catch (error) {
@@ -117,7 +118,7 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     expect(row.status).toBe('scheduled'); expect(row.version).toBe(2); expect(row.reviewed_version).toBe(2); expect(row.image).toBe('');
     const image: any = db.sqlite.prepare('SELECT * FROM ai_images WHERE content_id=?').get(contentId);
     expect(env.R2.objects.has(image.r2_key)).toBe(true);
-    expect(image.prompt).toContain('chatgpt_manual');
+    expect(image.prompt).toContain('manual_upload');
     await page.getByRole('button', { name: '选择为封面', exact: true }).click();
     await browserExpect(page.getByText('当前版本 v3 · 审核版本 无')).toBeVisible();
     row = db.sqlite.prepare('SELECT * FROM ai_contents WHERE id=?').get(contentId);
@@ -125,11 +126,11 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     expect(db.sqlite.prepare('SELECT status FROM ai_schedules WHERE content_id=?').get(contentId)?.status).toBe('cancelled');
     expect(db.sqlite.prepare('SELECT COUNT(*) AS n FROM ai_images WHERE content_id=?').get(contentId)?.n).toBe(1);
     await assertFits(page);
-    await page.screenshot({ path: `artifacts/chatgpt-workflow-${engine}.png`, fullPage: true });
+    await page.screenshot({ path: `artifacts/ai-image-workflow-${engine}.png`, fullPage: true });
     expect(errors).toEqual([]); await context.close();
   }, 120000);
 
-  it('preserves visible prompt text when clipboard copying is denied and never opens or submits ChatGPT automatically', async () => {
+  it('preserves visible prompt text when clipboard copying is denied and shows five ordered workflow sections without external generator links', async () => {
     const { context, page } = await pageFor(320);
     await context.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('clipboard denied'); } } }));
     await openDetail(page);
@@ -138,45 +139,47 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     await browserExpect(page.getByRole('alert')).toContainText('手工复制');
     expect(await page.getByPlaceholder('填写图片主题、风格、构图与禁止出现的元素').inputValue()).toBe(before);
     expect(context.pages()).toHaveLength(1);
-    const chatgpt = page.getByRole('link', { name: /ChatGPT/ }).filter({ hasNotText: '配置' }).last();
-    expect(await chatgpt.getAttribute('href')).toBe('https://chatgpt.com/');
-    expect(await chatgpt.getAttribute('rel')).toContain('noopener');
+    expect(await page.getByRole('link', { name: /ChatGPT|OpenAI/ }).count()).toBe(0);
+    expect(await page.locator('a[href*="chatgpt.com"],a[href*="openai.com"]').count()).toBe(0);
+    expect(await page.locator('form form').count()).toBe(0);
+    const steps = ['material', 'text', 'images', 'review', 'publish'];
+    expect(await page.locator('[id^="ai-step-"]').evaluateAll(nodes => nodes.map(node => node.id))).toEqual(steps.map(id => `ai-step-${id}`));
+    const navigation = page.getByRole('navigation', { name: '文章操作步骤' });
+    for (const id of steps) expect(await navigation.locator(`a[href="#ai-step-${id}"]`).count()).toBe(1);
     await assertFits(page); await context.close();
   }, 60000);
 
-  it('runs the explicit OpenAI image adapter once, persists source and usage, and keeps the article a draft', async () => {
+  it('refuses a retired image service without network fees or deleting historical images', async () => {
     env.AI_IMAGE_API_KEY = 'synthetic-browser-image-key';
-    db.sqlite.prepare('UPDATE ai_config SET config_json=? WHERE id=1').run(JSON.stringify({ image_adapter: 'openai', image_model: 'synthetic-image-model', image_base_url: 'https://api.openai.com/v1', image_size: '1536x1024', image_quality: 'medium', image_format: 'jpeg' }));
-    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ data: [{ b64_json: png }], usage: { input_tokens: 10, output_tokens: 12 } }));
+    db.sqlite.prepare('UPDATE ai_config SET config_json=? WHERE id=1').run(JSON.stringify({ image_adapter: 'openai', image_model: 'synthetic-old-image-model', image_base_url: 'https://api.openai.com/v1' }));
+    const url = 'https://media.example.com/cms/historical.png';
+    db.sqlite.prepare('INSERT INTO ai_images(content_id,url,r2_key,prompt) VALUES(?,?,?,?)').run(contentId, url, 'cms/historical.png', JSON.stringify({ schema: 'guoyi-ai-image-v1', source: 'chatgpt_manual', prompt: '合成历史概念配图' }));
+    const spy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Retired service must never be called'));
     const { context, page } = await pageFor(); await openDetail(page);
-    await page.getByRole('button', { name: '生成图片', exact: true }).click();
-    await browserExpect(page.getByText('当前版本 v2 · 审核版本 无')).toBeVisible();
-    expect(spy).toHaveBeenCalledTimes(1);
-    const payload = JSON.parse(String(spy.mock.calls[0][1]?.body));
-    expect(payload).toMatchObject({ size: '1536x1024', quality: 'medium', output_format: 'jpeg', n: 1 });
-    const row: any = db.sqlite.prepare('SELECT * FROM ai_contents WHERE id=?').get(contentId);
-    expect(row.status).toBe('draft'); expect(row.reviewed_version).toBeNull();
-    const image: any = db.sqlite.prepare('SELECT * FROM ai_images WHERE content_id=?').get(contentId);
-    expect(image.prompt).toContain('"source":"api"'); expect(env.R2.objects.has(image.r2_key)).toBe(true); expect(row.image).toBe(image.url);
-    const task: any = db.sqlite.prepare('SELECT * FROM ai_tasks WHERE content_id=?').get(contentId);
-    expect(task.input_snapshot).toContain('idempotency'); expect(task.output_snapshot).toContain('output_tokens');
-    expect(task.input_snapshot + task.output_snapshot).not.toContain(env.AI_IMAGE_API_KEY);
+    await browserExpect(page.getByText('来源：历史手工生成上传（概念示意，非公司实拍）', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '重新生成图片', exact: true }).click();
+    await browserExpect(page.getByRole('alert')).toContainText('历史图片服务已停用');
+    expect(spy).not.toHaveBeenCalled();
+    expect(db.sqlite.prepare('SELECT version,image FROM ai_contents WHERE id=?').get(contentId)).toMatchObject({ version: 1, image: '' });
+    expect(db.sqlite.prepare('SELECT COUNT(*) AS n FROM ai_images').get()?.n).toBe(1);
     await assertFits(page); await context.close();
-  }, 120000);
+  }, 60000);
 
-  it('saves the OpenAI preset as non-secret settings without choosing a paid model or touching text configuration', async () => {
+  it('saves only the explicit Volcengine image preset, preserving text configuration and not calling a provider', async () => {
     db.sqlite.prepare('UPDATE ai_config SET config_json=? WHERE id=1').run(JSON.stringify({ text_model: 'synthetic-text-model', text_base_url: 'https://text.example.com/v1', image_model: 'synthetic-existing-image-model' }));
     const spy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('configuration must not generate an image'));
     const { context, page } = await pageFor(320);
     await page.goto(`${base}/admin/ai-content?tab=settings`);
-    await page.getByRole('button', { name: 'OpenAI Images预设', exact: true }).click();
-    await browserExpect(page.getByLabel('图片API地址', { exact: true })).toHaveValue('https://api.openai.com/v1');
-    await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('synthetic-existing-image-model');
+    expect(await page.getByRole('button', { name: /ChatGPT|OpenAI/ }).count()).toBe(0);
+    await page.getByText('仅配置一个服务（保留另一项配置）', { exact: true }).click();
+    await page.getByRole('button', { name: '火山引擎Seedream预设', exact: true }).click();
+    await browserExpect(page.getByLabel('图片API地址', { exact: true })).toHaveValue('https://ark.cn-beijing.volces.com/api/v3');
+    await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('doubao-seedream-5-5-261028');
     await page.getByRole('button', { name: '保存非密钥配置', exact: true }).click();
     await browserExpect(page.getByRole('status').filter({ hasText: '非密钥配置已保存，但尚缺' })).toContainText('AI_TEXT_API_KEY');
     await browserExpect(page.getByRole('status').filter({ hasText: '非密钥配置已保存，但尚缺' })).toContainText('AI_IMAGE_API_KEY');
     const stored = JSON.parse(String(db.sqlite.prepare('SELECT config_json FROM ai_config WHERE id=1').get()?.config_json));
-    expect(stored).toMatchObject({ image_adapter: 'openai', image_base_url: 'https://api.openai.com/v1', image_size: '1536x1024', image_quality: 'medium', image_format: 'jpeg', image_model: 'synthetic-existing-image-model', text_model: 'synthetic-text-model', text_base_url: 'https://text.example.com/v1' });
+    expect(stored).toMatchObject({ image_adapter: 'volcengine', image_base_url: 'https://ark.cn-beijing.volces.com/api/v3', image_size: '2K', image_format: 'jpeg', image_model: 'doubao-seedream-5-5-261028', text_model: 'synthetic-text-model', text_base_url: 'https://text.example.com/v1' });
     expect(stored).not.toHaveProperty('AI_IMAGE_API_KEY'); expect(spy).not.toHaveBeenCalled();
     await assertFits(page); await context.close();
   }, 60000);
@@ -202,22 +205,20 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
       if (path.endsWith('/action')) actions.push(path);
     });
     await page.goto(`${base}/admin/ai-content?tab=settings`);
+    await page.getByText('仅配置一个服务（保留另一项配置）', { exact: true }).click();
     await browserExpect(page.getByRole('button', { name: '火山引擎Seedream预设', exact: true })).toBeVisible();
 
-    // Adapter selection normalizes legacy auto/WebP but never guesses a model/address.
-    await page.getByLabel('图片API适配模式', { exact: true }).selectOption('volcengine');
-    await browserExpect(page.getByLabel('图片尺寸', { exact: true })).toHaveValue('2K');
-    await browserExpect(page.getByLabel('图片输出格式', { exact: true })).toHaveValue('jpeg');
-    await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue(initial.image_model);
-    await browserExpect(page.getByLabel('图片API地址', { exact: true })).toHaveValue(initial.image_base_url);
+    await browserExpect(page.getByRole('status').filter({ hasText: '历史图片服务配置尚未切换' })).toBeVisible();
+    expect(await page.locator('select[aria-label="图片API适配模式"]').count()).toBe(0);
+    expect(await page.getByLabel('图片质量', { exact: true }).count()).toBe(0);
+    expect(JSON.parse(String(db.sqlite.prepare('SELECT config_json FROM ai_config WHERE id=1').get()?.config_json))).toEqual(initial);
     await page.getByRole('button', { name: '火山引擎Seedream预设', exact: true }).click();
-    await browserExpect(page.getByRole('status').filter({ hasText: '已预填火山引擎图片配置' })).toContainText('尚未保存或调用API');
+    await browserExpect(page.getByRole('status').filter({ hasText: '已预填火山引擎图片配置' })).toContainText('尚未保存/未调用API');
     await browserExpect(page.getByRole('status').filter({ hasText: '已预填火山引擎图片配置' })).toContainText('用户指定');
     await browserExpect(page.getByLabel('图片API地址', { exact: true })).toHaveValue('https://ark.cn-beijing.volces.com/api/v3');
     await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('doubao-seedream-5-5-261028');
     await browserExpect(page.getByLabel('图片背景', { exact: true })).toHaveValue('opaque');
     await browserExpect(page.getByLabel('图片水印', { exact: true })).toBeChecked();
-    await browserExpect(page.getByLabel('图片质量', { exact: true })).toBeDisabled();
     await browserExpect(page.getByLabel('文本模型', { exact: true })).toHaveValue(initial.text_model);
     await browserExpect(page.getByLabel('文本API地址', { exact: true })).toHaveValue(initial.text_base_url);
     await browserExpect(page.getByLabel('发布时间', { exact: true })).toHaveValue(initial.schedule.time);
@@ -228,15 +229,6 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     expect(db.sqlite.prepare('SELECT * FROM ai_facts').all()).toEqual(factsBefore);
     expect(saves).toEqual([]); expect(actions).toEqual([]); expect(spy).not.toHaveBeenCalled();
 
-    // OpenAI prefill must retain the Seedream name and reset all legal OpenAI output options.
-    await page.getByRole('button', { name: 'OpenAI Images预设', exact: true }).click();
-    await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('doubao-seedream-5-5-261028');
-    await browserExpect(page.getByLabel('图片尺寸', { exact: true })).toHaveValue('1536x1024');
-    await browserExpect(page.getByLabel('图片质量', { exact: true })).toHaveValue('medium');
-    await browserExpect(page.getByRole('status').filter({ hasText: '已填入OpenAI Images地址' })).toContainText('请自行填写');
-    await browserExpect(page.getByLabel('图片背景', { exact: true })).toHaveCount(0);
-    await browserExpect(page.getByLabel('图片水印', { exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: '火山引擎Seedream预设', exact: true }).click();
     await page.getByLabel('图片背景', { exact: true }).selectOption('transparent');
     await browserExpect(page.getByLabel('图片输出格式', { exact: true })).toHaveValue('png');
     await page.getByLabel('图片输出格式', { exact: true }).selectOption('jpeg');
@@ -244,7 +236,7 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     await page.getByLabel('图片背景', { exact: true }).selectOption('transparent');
     await page.getByLabel('图片水印', { exact: true }).uncheck();
     await assertFits(page);
-    for (const label of ['图片API适配模式', '图片尺寸', '图片输出格式', '图片背景']) {
+    for (const label of ['图片分辨率', '图片输出格式', '图片背景']) {
       expect(await page.getByLabel(label, { exact: true }).evaluate(element => getComputedStyle(element).fontSize)).toBe('16px');
     }
     await page.getByRole('button', { name: '保存非密钥配置', exact: true }).click();
@@ -254,7 +246,7 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     expect(saves[0]).toEqual({
       text_model: initial.text_model, text_base_url: initial.text_base_url,
       image_model: 'doubao-seedream-5-5-261028', image_base_url: 'https://ark.cn-beijing.volces.com/api/v3',
-      image_adapter: 'volcengine', image_size: '2K', image_quality: 'medium', image_format: 'png',
+      image_adapter: 'volcengine', image_size: '2K', image_quality: 'high', image_format: 'png',
       image_background: 'transparent', image_watermark: false, schedule: initial.schedule,
     });
     for (const field of ['AI_IMAGE_API_KEY', 'api_key', 'image_configured', 'text_configured', 'r2_configured', 'image_config_missing']) expect(saves[0]).not.toHaveProperty(field);
@@ -263,9 +255,9 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
     expect(stored).toMatchObject(saves[0]); expect(stored).not.toHaveProperty('AI_IMAGE_API_KEY');
     expect(db.sqlite.prepare('SELECT * FROM ai_facts').all()).toEqual(factsBefore);
     await page.reload();
-    await browserExpect(page.getByLabel('图片API适配模式', { exact: true })).toHaveValue('volcengine');
+    expect(await page.locator('select[aria-label="图片API适配模式"]').count()).toBe(0);
     await browserExpect(page.getByLabel('图片模型', { exact: true })).toHaveValue('doubao-seedream-5-5-261028');
-    await browserExpect(page.getByLabel('图片尺寸', { exact: true })).toHaveValue('2K');
+    await browserExpect(page.getByLabel('图片分辨率', { exact: true })).toHaveValue('2K');
     await browserExpect(page.getByLabel('图片输出格式', { exact: true })).toHaveValue('png');
     await browserExpect(page.getByLabel('图片背景', { exact: true })).toHaveValue('transparent');
     await browserExpect(page.getByLabel('图片水印', { exact: true })).not.toBeChecked();
@@ -312,7 +304,7 @@ describe.skipIf(!enabled)(`ChatGPT and API image workflow browser acceptance (${
 
   it('shows unknown billing on an interrupted API request without automatic retries', async () => {
     env.AI_IMAGE_API_KEY = 'synthetic-browser-image-key';
-    env.AI_IMAGE_MODEL = 'synthetic-model'; env.AI_IMAGE_BASE_URL = 'https://image.example.com/v1';
+    db.sqlite.prepare('UPDATE ai_config SET config_json=? WHERE id=1').run(JSON.stringify({ image_adapter: 'volcengine', image_model: 'doubao-seedream-5-5-261028', image_base_url: 'https://ark.cn-beijing.volces.com/api/v3', image_size: '2K', image_format: 'jpeg', image_background: 'opaque', image_watermark: true }));
     const spy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('synthetic interruption'));
     const { context, page } = await pageFor(); await openDetail(page);
     await page.getByRole('button', { name: '生成图片', exact: true }).click();
