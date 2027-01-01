@@ -148,9 +148,10 @@ export default function AIContentSettings() {
 
   return <div className="min-w-0 w-full space-y-6 [overflow-wrap:anywhere] [&_input]:min-w-0 [&_textarea]:min-w-0 [&_textarea]:text-base lg:[&_textarea]:text-sm [&_select]:text-base lg:[&_select]:text-sm">
     <p className="text-sm text-secondary">首次使用按顺序配置：火山AI服务 → 已核实企业事实 → 每周排期。事实单独保存；服务与排期共用一份非密钥配置。</p>
+    <div className="sticky top-[calc(4rem_+_env(safe-area-inset-top)_+_0.5rem)] z-20 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/95 p-3 shadow-sm backdrop-blur sm:p-4 lg:top-2"><p className="min-w-0 flex-1 text-sm text-secondary">预填后必须点击保存；此按钮同时保存服务与排期，企业事实仍需单独确认保存。</p><Button form={configFormID} className={buttonClass} type="submit" disabled={configDisabled}>{configBusy ? '保存中…' : '保存非密钥配置'}</Button></div>
     {message && <p role="status" className="rounded-lg p-4 bg-blue-50 text-blue-800">{message}</p>}
     {configError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-600">{configError}</p>}
-    {configDirty && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">配置已修改，尚未保存/未调用API。请使用下方“保存非密钥配置”同时保存服务与排期；保存事实不会保存这些改动。缺项结合当前输入提示，服务端Secret状态以保存后重新读取为准。</p>}
+    {configDirty && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">配置已修改，尚未保存/未调用API。请使用上方固定栏“保存非密钥配置”同时保存服务与排期；保存事实不会保存这些改动。缺项结合当前输入提示，服务端Secret状态以保存后重新读取为准。</p>}
     {!configLoading && config && !configVerified && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">配置读取失败，当前显示上次配置或本地输入，尚不能确认服务配置状态；请刷新重试。</p>}
 
     <Card className="min-w-0 border-none shadow-sm"><CardHeader className="min-w-0 flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 p-4 sm:p-6"><CardTitle className="min-w-0 w-full text-xl leading-snug sm:w-auto sm:flex-1 sm:text-2xl">1. 火山AI服务</CardTitle><Button type="button" className={buttonClass} variant="outline" disabled={configDisabled} onClick={refreshConfig}>刷新配置</Button></CardHeader><CardContent className="min-w-0 space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
@@ -215,7 +216,7 @@ export default function AIContentSettings() {
           <label className="flex min-w-0 flex-col items-start gap-2 text-sm sm:flex-row sm:items-center sm:gap-3">发布时间<Input form={configFormID} type="time" value={config.schedule.time} onChange={e => { setConfig(old => old ? { ...old, schedule: { ...old.schedule, time: e.target.value } } : old); setMessage(''); }} className="w-full sm:w-40 min-w-0 max-w-full appearance-none [&::-webkit-date-and-time-value]:min-w-0 [&::-webkit-date-and-time-value]:text-left [&::-webkit-datetime-edit]:p-0" /></label>
           <label className="flex min-w-0 items-start gap-2 text-sm"><input form={configFormID} className="mt-1 shrink-0" type="checkbox" checked={config.schedule.enabled} onChange={e => { setConfig(old => old ? { ...old, schedule: { ...old.schedule, enabled: e.target.checked } } : old); setMessage(''); }} />启用排期发布调度（只发布已有有效审核和排期的稿件）</label>
         </fieldset>
-        <div className="border-t pt-4 space-y-3"><p className="text-sm text-secondary">此按钮同时保存上方AI服务与每周排期，企业事实仍需单独确认保存。</p>{configDirty && <p role="status" className="text-sm text-amber-800">服务或排期有未保存改动；尚未保存/未调用API。</p>}<Button form={configFormID} className={buttonClass} type="submit" disabled={configDisabled}>{configBusy ? '保存中…' : '保存非密钥配置'}</Button></div>
+        <div className="border-t pt-4 space-y-3"><p className="text-sm text-secondary">请使用页面上方固定栏的“保存非密钥配置”按钮；此按钮同时保存AI服务与每周排期，企业事实仍需单独确认保存。</p>{configDirty && <p role="status" className="text-sm text-amber-800">服务或排期有未保存改动；尚未保存/未调用API。</p>}</div>
       </>}
     </CardContent></Card>
   </div>;

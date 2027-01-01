@@ -117,6 +117,66 @@ describe.skipIf(!enabled)(`Ark service frontend browser contracts (${engine}, he
     expect(test.errors).toEqual([]); expect(test.unexpectedAPI).toEqual([]); await assertFits(page);
   }, 90000);
 
+  it('diagnoses screenshot-equivalent model/address gaps, saves the explicit preset, and translates after refresh without losing the prompt', async () => {
+    env.AI_TEXT_API_KEY = 'synthetic-ark-browser-key';
+    const test = await pageFor(), { page } = test;
+    page.on('dialog', dialog => void dialog.accept());
+    await openDetail(page);
+    const textNote = page.getByRole('note', { name: '文字AI配置与按钮说明' });
+    await browserExpect(textNote).toContainText('文字服务尚缺：文本模型、文本API地址');
+    await browserExpect(textNote).not.toContainText('AI_TEXT_API_KEY');
+    await page.getByRole('button', { name: '一键翻译英文', exact: true }).click();
+    await browserExpect(page.getByRole('alert')).toContainText('HTTP 503');
+    await browserExpect(page.getByRole('alert')).toContainText('文本模型、文本API地址');
+    await browserExpect(page.getByRole('alert')).not.toContainText('AI_TEXT_API_KEY');
+    expect(providerFetch).not.toHaveBeenCalled();
+    expect(db.sqlite.prepare('SELECT version FROM ai_contents WHERE id=?').get(contentID)?.version).toBe(1);
+    await page.getByRole('button', { name: '生成配图提示词', exact: true }).click();
+    const prompt = await page.getByLabel('图片生成Prompt', { exact: true }).inputValue();
+    await browserExpect(page.getByRole('button', { name: '一键翻译英文', exact: true })).toBeDisabled();
+    const configLink = page.getByRole('link', { name: '打开文字配置（新窗口）', exact: true });
+    await browserExpect(configLink).toHaveAttribute('target', '_blank');
+    await browserExpect(configLink).toHaveAttribute('href', '/admin/ai-content?tab=settings');
+    // Separate local settings window shares only the synthetic DB; detail stays dirty.
+    const settings = await pageFor(320);
+    await settings.page.goto(`${base}/admin/ai-content?tab=settings`);
+    await settings.page.getByText('仅配置一个服务（保留另一项配置）', { exact: true }).click();
+    await settings.page.getByRole('button', { name: '火山引擎文本预设', exact: true }).click();
+    expect(settings.saves).toEqual([]); expect(providerFetch).not.toHaveBeenCalled();
+    expect(JSON.parse(String(db.sqlite.prepare('SELECT config_json FROM ai_config WHERE id=1').get()?.config_json)).text_model).not.toBe(VOLCENGINE_TEXT_MODEL);
+    await settings.page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const saveConfig = settings.page.getByRole('button', { name: '保存非密钥配置', exact: true });
+    await browserExpect(saveConfig).toBeInViewport();
+    expect(await saveConfig.evaluate(element => (element as HTMLButtonElement).form?.id)).toBe('ai-service-config');
+    const reads = settings.reads(); await saveConfig.click();
+    await browserExpect(settings.page.getByRole('status').filter({ hasText: '非密钥配置已保存' })).toBeVisible();
+    expect(settings.saves).toHaveLength(1); expect(settings.reads()).toBeGreaterThan(reads);
+    expect(settings.saves[0]).toMatchObject({ text_model: VOLCENGINE_TEXT_MODEL, text_base_url: VOLCENGINE_TEXT_BASE_URL });
+    expect(JSON.stringify(settings.saves)).not.toContain(env.AI_TEXT_API_KEY);
+    expect(settings.actions).toEqual([]); expect(providerFetch).not.toHaveBeenCalled();
+    await page.getByRole('button', { name: '刷新文字服务配置', exact: true }).click();
+    await browserExpect(textNote).toContainText('文字服务配置项已齐全');
+    await browserExpect(page.getByLabel('图片生成Prompt', { exact: true })).toHaveValue(prompt);
+    await browserExpect(page.getByRole('button', { name: '一键翻译英文', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: '保存内容（重新审核）', exact: true }).click();
+    await browserExpect(page.getByText('当前版本 v2 · 审核版本 无', { exact: true })).toBeVisible();
+    await browserExpect(page.getByRole('button', { name: '一键翻译英文', exact: true })).toBeEnabled();
+    providerFetch.mockImplementationOnce(async (input, init) => {
+      expect(String(input)).toBe(`${VOLCENGINE_TEXT_BASE_URL}/chat/completions`);
+      expect(JSON.parse(String(init?.body))).toMatchObject({ model: VOLCENGINE_TEXT_MODEL, thinking: { type: 'disabled' } });
+      return response({ ...english, title_en: 'Translated after explicit configuration' });
+    });
+    await page.getByRole('button', { name: '一键翻译英文', exact: true }).click();
+    await browserExpect(page.getByLabel('英文标题', { exact: true })).toHaveValue('Translated after explicit configuration');
+    await browserExpect(page.getByText('当前版本 v3 · 审核版本 无', { exact: true })).toBeVisible();
+    await browserExpect(page.getByLabel('图片生成Prompt', { exact: true })).toHaveValue(prompt);
+    expect(providerFetch).toHaveBeenCalledTimes(1); expect(test.actions).toEqual(['translate', 'translate']);
+    expect(db.sqlite.prepare('SELECT status,reviewed_version,scheduled_at FROM ai_contents WHERE id=?').get(contentID)).toMatchObject({ status: 'draft', reviewed_version: null, scheduled_at: null });
+    expect(test.errors).toEqual([]); expect(test.unexpectedAPI).toEqual([]);
+    expect(settings.errors).toEqual([]); expect(settings.unexpectedAPI).toEqual([]);
+    await assertFits(page); await assertFits(settings.page);
+  }, 120000);
+
   it('refreshes config independently, preserves an unsaved prompt, and full refresh also rereads config', async () => {
     const test = await pageFor(), { page } = test;
     page.on('dialog', dialog => void dialog.accept());
@@ -133,6 +193,8 @@ describe.skipIf(!enabled)(`Ark service frontend browser contracts (${engine}, he
     test.failRead(); await page.getByRole('button', { name: '刷新AI配置', exact: true }).click();
     await browserExpect(page.getByText(/^服务配置读取失败：/)).toBeVisible();
     await browserExpect(page.getByLabel('图片生成Prompt', { exact: true })).toHaveValue(prompt);
+    await browserExpect(page.getByRole('note', { name: '文字AI配置与按钮说明' })).toContainText('配置读取失败');
+    await browserExpect(page.getByRole('note', { name: '文字AI配置与按钮说明' })).not.toContainText('配置项已齐全');
     const fullBefore = test.reads();
     await page.getByRole('button', { name: '刷新', exact: true }).click();
     await browserExpect(page.getByText(/^文本AI：配置项已齐全/)).toBeVisible();
