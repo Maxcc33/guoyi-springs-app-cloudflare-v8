@@ -1,5 +1,6 @@
 import { AIContentEnv, ContentRow, ContentError, assertEditable, assertVersion, changed, nowUTC, sanitizeError } from "./ai-content";
 import { configuredService, generateImage, imageMime, publicBaseURL, publicHTTPS, readConfig, type ServiceConfig } from "./ai-content-ai";
+import { assertActiveAIService } from "./ai-content-services";
 
 type ImageSource = "chatgpt_manual" | "manual_upload" | "api";
 type ImageRow = { id: number; content_id: number; url: string; r2_key: string | null; prompt: string };
@@ -152,6 +153,9 @@ export async function imageTask(env: AIContentEnv, row: ContentRow, body: Record
   assertEditable(row);
   if (row.status === "processing") throw new ContentError("已有 AI 任务运行，请等待或编辑使其失效", 409);
   if (!prompt || prompt.length > 4000) throw new ContentError("图片 prompt 不能为空且不超过4000字符");
+  // Reject a retired service before claiming the draft or invalidating human review/schedules.
+  // Completed/running idempotent replays above remain available without a new provider call.
+  assertActiveAIService(config, "image");
   const token = crypto.randomUUID(), time = nowUTC();
   const input = scrubSnapshot(JSON.stringify({ ...request, ...(idempotencyKey === undefined ? {} : { idempotency_key: idempotencyKey }), request_fingerprint: fingerprint, operation_token: token, uploaded_by: uploadedBy }), env);
   const noPrevious = idempotencyKey === undefined ? "" : " AND NOT EXISTS(SELECT 1 FROM ai_tasks t WHERE t.type='image' AND json_valid(t.input_snapshot) AND json_extract(t.input_snapshot,'$.idempotency_key')=?)";

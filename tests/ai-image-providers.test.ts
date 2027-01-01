@@ -111,21 +111,17 @@ describe('Image settings non-secret request and UI contract', () => {
     for (const field of ['image_adapter', 'image_size', 'image_quality', 'image_format', 'image_background', 'image_watermark']) expect(payload).not.toHaveProperty(field);
   });
 
-  it('keeps OpenAI prefill model-neutral and resets its complete legal output options', () => {
-    const preset = settings.slice(settings.indexOf('const applyOpenAIImagesPreset'), settings.indexOf('return <div'));
-    for (const field of ["image_adapter: 'openai'", "image_base_url: 'https://api.openai.com/v1'", "image_size: '1536x1024'", "image_quality: 'medium'", "image_format: 'jpeg'", "image_background: 'auto'"]) expect(preset).toContain(field);
-    expect(preset).not.toMatch(/(?:text|image)_model:/);
-    expect(preset).toContain('Seedream名称'); expect(preset).not.toContain('aiContentApi.');
+  it('removes retired preset UI while keeping historical configurations explicitly unswitched', () => {
+    expect(settings).not.toMatch(/ChatGPT|OpenAI|applyOpenAIImagesPreset|developers\.openai\.com/);
+    expect(settings).toContain('历史图片服务配置尚未切换');
+    expect(settings).toContain('火山引擎Seedream预设');
+    expect(settings).not.toMatch(/<select[^>]*aria-label="图片API适配模式"/);
+    expect(settings).toContain('<p aria-label="图片API适配模式"');
+    expect(settings).not.toContain('aria-label="图片质量"');
   });
 
-  it('exposes only Volcengine background/watermark and preserves mobile, manual and non-secret guidance', () => {
-    for (const text of [
-      '火山引擎Seedream预设', 'https://docs.volcengine.com/docs/ark/image-generation-api',
-      '用户指定', 'model或ep-id', '24小时', '自动转存R2', '不直接使用临时外链封面',
-      '仅文生图', '不开启图层拆分', '不传image参考输入', '旧OpenAI密钥替换为火山密钥',
-      'ChatGPT会员不替代API Key', '不接受或回显任何密钥', '兼容模式默认不发送尺寸、质量、格式额外参数',
-      "config.image_adapter === 'volcengine' && <>", '[&_select]:text-base', 'min-w-0',
-    ]) expect(settings).toContain(text);
+  it('preserves Volcengine, mobile and server-only secret guidance', () => {
+    for (const text of ['火山引擎Seedream预设', 'https://docs.volcengine.com/docs/ark/image-generation-api', 'model或ep-id', '24小时', '自动转存R2', '不直接使用临时外链封面', '不开启图层拆分', '不传image参考输入', '不接受或回显任何密钥', '[&_select]:text-base', 'min-w-0']) expect(settings).toContain(text);
     expect(settings).not.toMatch(/type=["']password["']/);
   });
 });

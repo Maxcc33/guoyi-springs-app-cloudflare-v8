@@ -32,7 +32,7 @@
 复用现有文本 AI 配置：
 
 - `AI_TEXT_API_KEY`：仅在 Cloudflare Pages 设置为服务端密钥。
-- `AI_TEXT_BASE_URL`：现有 OpenAI-compatible 公网 HTTPS 服务根地址，例如带 `/v1` 的服务地址。
+- `AI_TEXT_BASE_URL`：火山公网 HTTPS 服务根地址 `https://ark.cn-beijing.volces.com/api/v3`。
 - `AI_TEXT_MODEL`：现有支持 JSON 输出的文本模型名称。
 
 后台已保存的文本模型和服务地址仍按现有规则优先使用。无需配置独立翻译密钥，不得把密钥写进前端、Word 或 GitHub。发布 Worker 只负责发布已审核版本，不在发布时间临时调用翻译服务，因此不需要新增翻译密钥。

@@ -1,6 +1,6 @@
 export const MAX_IMAGE_PROMPT_LENGTH = 4000;
 export const MAX_IMAGE_FILE_BYTES = 5 * 1024 * 1024;
-export type ManualImageSource = 'chatgpt_manual' | 'manual_upload';
+export type ManualImageSource = 'manual_upload';
 
 export interface ImagePromptMaterial {
   title_zh?: string;
@@ -55,7 +55,7 @@ export function validateImageFile(file: Pick<File, 'name' | 'size' | 'type'>): s
 
 export function imageSourceLabel(source?: string): string {
   switch (source) {
-    case 'chatgpt_manual': return 'ChatGPT手工生成上传（概念示意，非公司实拍）';
+    case 'chatgpt_manual': return '历史手工生成上传（概念示意，非公司实拍）';
     case 'manual_upload': return '管理员实拍 / 其他手动上传（需核实）';
     case 'api': return 'API后台生成（概念示意，非公司实拍）';
     case 'legacy':

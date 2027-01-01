@@ -67,7 +67,7 @@ describe.skipIf(!enabled)('News management and image generation browser acceptan
     await browserExpect(page.getByRole('heading', { name: `AI素材详情 #${id}`, exact: true })).toBeVisible();
     await browserExpect(page.getByLabel('中文标题', { exact: true })).toBeDisabled();
     await page.getByRole('link', { name: '配置AI图片服务', exact: true }).click();
-    await browserExpect(page.getByText(/^图片服务：未配置：/)).toContainText('AI_IMAGE_API_KEY');
+    await browserExpect(page.getByText(/^图片服务：/)).toContainText('AI_IMAGE_API_KEY');
     await page.goto(`http://127.0.0.1:3000/admin/ai-content/${id}`);
     await page.getByRole('button', { name: '撤回并编辑', exact: true }).click();
     await browserExpect(page.getByLabel('中文标题', { exact: true })).toBeEnabled();
